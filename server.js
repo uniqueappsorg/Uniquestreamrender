@@ -61,6 +61,9 @@ const DEFAULT_CONFIG = {
   chatRateLimitWindowMs: 10_000,
   maxVoiceFrameBytes: MAX_VOICE_FRAME,
   disconnectGraceMs: 60_000,
+  emptyRoomAutoCloseMinutes: 10,
+  noDataWarningEnabled: true,
+  noDataStallSeconds: 6,
 };
 let runtimeConfig = { ...DEFAULT_CONFIG };
 let runtimeConfigUpdatedAt = Date.now();
@@ -210,6 +213,9 @@ function sanitizeConfig(raw) {
     chatRateLimitWindowMs: num(raw?.chatRateLimitWindowMs, 1_000, 60_000, runtimeConfig.chatRateLimitWindowMs),
     maxVoiceFrameBytes: num(raw?.maxVoiceFrameBytes, 256, 8192, runtimeConfig.maxVoiceFrameBytes),
     disconnectGraceMs: num(raw?.disconnectGraceMs, 5_000, 300_000, runtimeConfig.disconnectGraceMs),
+    emptyRoomAutoCloseMinutes: num(raw?.emptyRoomAutoCloseMinutes, 0, 120, runtimeConfig.emptyRoomAutoCloseMinutes),
+    noDataWarningEnabled: bool(raw?.noDataWarningEnabled, runtimeConfig.noDataWarningEnabled),
+    noDataStallSeconds: num(raw?.noDataStallSeconds, 3, 30, runtimeConfig.noDataStallSeconds),
   };
 }
 
@@ -407,6 +413,7 @@ async function insertMessage(code, user, text, ts) {
 
 // live rooms: code -> { members: Map<userId, Member>, nextUid }
 const live = new Map();
+const emptyRoomsSince = new Map();
 const pendingYoutubeOAuth = new Map();
 function liveRoom(code) {
   if (!live.has(code)) live.set(code, { members: new Map(), nextUid: 1 });
@@ -810,10 +817,12 @@ app.post('/api/rooms', auth, async (req, res) => {
   const max = Math.min(Math.max(parseInt(req.body.maxMembers || 8, 10) || 8, 2), runtimeConfig.maxRoomMembers);
   try {
     const code = await newRoomCode();
+    const createdAt = now();
     const record = await insertRoomRecord({
       code, name, topic, host_id: req.user.id, is_public: isPublic,
-      open_mic: openMic, locked: false, max_members: max, created_at: now(),
+      open_mic: openMic, locked: false, max_members: max, created_at: createdAt,
     });
+    emptyRoomsSince.set(code, createdAt);
     res.json(roomDto(record));
   } catch (e) { console.error('create room failed:', e); res.status(503).json({ error: 'could not save room' }); }
 });
@@ -856,6 +865,7 @@ function broadcast(code, obj, exceptUserId) {
   }
 }
 async function closeRoom(code) {
+  emptyRoomsSince.delete(code);
   await updateRoom(code, 'closed_at', now());
   broadcast(code, { t: 'room_closed' });
   const lr = live.get(code);
@@ -883,7 +893,10 @@ async function leaveRoom(ws, explicit = false) {
     // Keep the creator as the durable host even while temporarily disconnected. A
     // reconnecting host reclaims the role from rooms.host_id; never promote a guest
     // merely because Render/network briefly dropped the host's WebSocket.
-    if (lr.members.size === 0) { live.delete(code); }
+    if (lr.members.size === 0) {
+      live.delete(code);
+      emptyRoomsSince.set(code, now());
+    }
   }
 }
 
@@ -912,6 +925,7 @@ async function handleJoin(ws, msg) {
   member.ws = ws;
   member.disconnectedAt = null;
   lr.members.set(ws.user.id, member);
+  emptyRoomsSince.delete(code);
   ws.roomCode = code;
   const history = await listMessages(code, 30);
   send(ws, {
@@ -953,6 +967,10 @@ async function handleHost(ws, msg) {
       if (target.ws) send(target.ws, { t: 'kicked' });
       lr.members.delete(target.user.id);
       broadcast(code, { t: 'member_leave', id: target.user.id });
+      if (lr.members.size === 0) {
+        live.delete(code);
+        emptyRoomsSince.set(code, now());
+      }
       if (target.ws) {
         try { target.ws.close(4001, 'kicked'); } catch (_) {}
       }
@@ -1073,7 +1091,24 @@ setInterval(() => {
       if (m.disconnectedAt && (currentTime - m.disconnectedAt > runtimeConfig.disconnectGraceMs)) {
         lr.members.delete(userId);
         broadcast(code, { t: 'member_leave', id: userId });
-        if (lr.members.size === 0) { live.delete(code); }
+        if (lr.members.size === 0) {
+          live.delete(code);
+          emptyRoomsSince.set(code, currentTime);
+        }
+      }
+    }
+  }
+  if (runtimeConfig.emptyRoomAutoCloseMinutes > 0) {
+    const maxEmptyMs = runtimeConfig.emptyRoomAutoCloseMinutes * 60_000;
+    for (const [code, emptyAt] of emptyRoomsSince.entries()) {
+      const lr = live.get(code);
+      if (lr && lr.members.size > 0) {
+        emptyRoomsSince.delete(code);
+        continue;
+      }
+      if (currentTime - emptyAt >= maxEmptyMs) {
+        emptyRoomsSince.delete(code);
+        void closeRoom(code).catch((e) => console.error('auto-close empty room failed:', code, e));
       }
     }
   }
@@ -1084,6 +1119,21 @@ setInterval(() => {
   }
 }, 25000);
 
-loadRuntimeConfig().finally(() => {
+async function seedEmptyRooms() {
+  try {
+    const rows = neonSql
+      ? (await neonReady, await neonSql.query('SELECT code FROM talk_rooms WHERE closed_at IS NULL'))
+      : db.prepare('SELECT code FROM rooms WHERE closed_at IS NULL').all();
+    const ts = now();
+    for (const row of rows) {
+      const lr = live.get(row.code);
+      if (!lr || lr.members.size === 0) emptyRoomsSince.set(row.code, ts);
+    }
+  } catch (e) {
+    console.warn('Could not seed empty room auto-close tracker:', e.message);
+  }
+}
+
+loadRuntimeConfig().then(seedEmptyRooms).finally(() => {
   server.listen(PORT, () => console.log(`UniqueStream Talk server listening on :${PORT}`));
 });

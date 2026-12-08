@@ -372,6 +372,22 @@ function AdminApp() {
                   checked={draft.youtubeViewerStatsEnabled}
                   onChange={(v) => updateField('youtubeViewerStatsEnabled', v)}
                 />
+                <Toggle
+                  label="Zero-Quota No-Data Warning"
+                  subtitle="Alert the broadcaster in-app if RTMP upload stalls (0 YouTube quota units)"
+                  checked={draft.noDataWarningEnabled ?? true}
+                  onChange={(v) => updateField('noDataWarningEnabled', v)}
+                />
+                <SliderField
+                  label="No-Data Stall Threshold"
+                  value={draft.noDataStallSeconds ?? 6}
+                  min={3}
+                  max={30}
+                  step={1}
+                  unit="s"
+                  hint="Seconds with 0 uploaded video frames/bitrate before showing No-Data warning"
+                  onChange={(v) => updateField('noDataStallSeconds', v)}
+                />
                 <SliderField
                   label="Chat Poll Interval"
                   value={Math.round(draft.youtubeChatPollIntervalMs / 1000)}
@@ -481,6 +497,16 @@ function AdminApp() {
                   step={5}
                   unit="s"
                   onChange={(sec) => updateField('disconnectGraceMs', sec * 1000)}
+                />
+                <SliderField
+                  label="Empty Room Auto-Close"
+                  value={draft.emptyRoomAutoCloseMinutes ?? 10}
+                  min={0}
+                  max={120}
+                  step={1}
+                  unit=" min"
+                  hint="Auto-close Talk Rooms with 0 members after N minutes (0 = never)"
+                  onChange={(v) => updateField('emptyRoomAutoCloseMinutes', v)}
                 />
               </div>
             </section>
