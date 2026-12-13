@@ -36,7 +36,7 @@ const express = require('express');
 const { WebSocketServer } = require('ws');
 const Database = require('better-sqlite3');
 const { Pool } = require('@neondatabase/serverless');
-const { AccessToken, TrackSource } = require('livekit-server-sdk');
+const { AccessToken, TrackSource, RoomServiceClient } = require('livekit-server-sdk');
 
 const PORT = parseInt(process.env.PORT || '8080', 10);
 const DB_PATH = process.env.DB_PATH || './data/talk.db';
@@ -51,6 +51,9 @@ const DEFAULT_CONFIG = {
   youtubeViewerStatsEnabled: true,
   youtubeChatPollIntervalMs: 30_000,
   youtubeViewerPollIntervalMs: 60_000,
+  youtubeSubscriberStatsEnabled: true,
+  youtubeSubscriberPollIntervalMs: 60_000,
+  youtubeSubscriberPollUnits: 1,
   youtubeChatQuotaBudget: YOUTUBE_CHAT_QUOTA_BUDGET,
   youtubeChatPollUnits: 5,
   youtubeChatSendUnits: 20,
@@ -202,11 +205,14 @@ function sanitizeConfig(raw) {
     youtubeChatEnabled: bool(raw?.youtubeChatEnabled, runtimeConfig.youtubeChatEnabled),
     youtubeViewerStatsEnabled: bool(raw?.youtubeViewerStatsEnabled, runtimeConfig.youtubeViewerStatsEnabled),
     youtubeChatPollIntervalMs: num(raw?.youtubeChatPollIntervalMs, 5_000, 300_000, runtimeConfig.youtubeChatPollIntervalMs),
+    youtubeSubscriberStatsEnabled: bool(raw?.youtubeSubscriberStatsEnabled, runtimeConfig.youtubeSubscriberStatsEnabled),
+    youtubeSubscriberPollIntervalMs: num(raw?.youtubeSubscriberPollIntervalMs, 10000, 300000, runtimeConfig.youtubeSubscriberPollIntervalMs),
+    youtubeSubscriberPollUnits: num(raw?.youtubeSubscriberPollUnits, 1, 50, runtimeConfig.youtubeSubscriberPollUnits),
     youtubeViewerPollIntervalMs: num(raw?.youtubeViewerPollIntervalMs, 10_000, 300_000, runtimeConfig.youtubeViewerPollIntervalMs),
     youtubeChatQuotaBudget: num(raw?.youtubeChatQuotaBudget, 100, 100_000, runtimeConfig.youtubeChatQuotaBudget),
-    youtubeChatPollUnits: num(raw?.youtubeChatPollUnits, 1, 100, runtimeConfig.youtubeChatPollUnits),
-    youtubeChatSendUnits: num(raw?.youtubeChatSendUnits, 1, 200, runtimeConfig.youtubeChatSendUnits),
-    youtubeViewerPollUnits: num(raw?.youtubeViewerPollUnits, 0, 50, runtimeConfig.youtubeViewerPollUnits),
+    youtubeChatPollUnits: num(raw?.youtubeChatPollUnits, 5, 100, runtimeConfig.youtubeChatPollUnits),
+    youtubeChatSendUnits: num(raw?.youtubeChatSendUnits, 20, 200, runtimeConfig.youtubeChatSendUnits),
+    youtubeViewerPollUnits: num(raw?.youtubeViewerPollUnits, 1, 50, runtimeConfig.youtubeViewerPollUnits),
     talkRoomsEnabled: bool(raw?.talkRoomsEnabled, runtimeConfig.talkRoomsEnabled),
     maxRoomMembers: num(raw?.maxRoomMembers, 2, 50, runtimeConfig.maxRoomMembers),
     chatRateLimitCount: num(raw?.chatRateLimitCount, 1, 60, runtimeConfig.chatRateLimitCount),
@@ -301,20 +307,33 @@ async function sessionUser(token) {
   return row && row.created_at >= validAfter ? row : null;
 }
 
-function pacificQuotaDay() {
-  return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Los_Angeles', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+const pacificDate = new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'America/Los_Angeles', year: 'numeric', month: '2-digit', day: '2-digit'
+});
+function pacificQuotaDay(ms = Date.now()) { return pacificDate.format(ms); }
+// Find the first millisecond of the next Pacific date, including 23/25-hour days.
+function nextPacificMidnight(ms = Date.now()) {
+  const day = pacificQuotaDay(ms);
+  let lo = ms, hi = ms + 26 * 3600000;
+  while (hi - lo > 1) {
+    const mid = Math.floor((lo + hi) / 2);
+    if (pacificQuotaDay(mid) === day) lo = mid;
+    else hi = mid;
+  }
+  return hi;
 }
-async function reserveYoutubeQuota(userId, kind) {
-  const cost = kind === 'chat_send'
-    ? runtimeConfig.youtubeChatSendUnits
-    : kind === 'chat_poll'
-      ? runtimeConfig.youtubeChatPollUnits
-      : kind === 'viewer_poll'
-        ? runtimeConfig.youtubeViewerPollUnits
-        : -1;
-  if (cost < 0) return false;
-  if (cost === 0) return true;
+async function reserveYoutubeQuota(kind, count) {
+  const cfg = runtimeConfig;
+  const cost = {
+    chat_send: cfg.youtubeChatSendUnits * count,
+    chat_poll: cfg.youtubeChatEnabled && cfg.youtubeChatPollUnits,
+    chat_lookup: cfg.youtubeChatEnabled && 1,
+    viewer_poll: cfg.youtubeViewerStatsEnabled && cfg.youtubeViewerPollUnits,
+    subscriber_poll: cfg.youtubeSubscriberStatsEnabled && cfg.youtubeSubscriberPollUnits,
+  }[kind];
+  if (!Number.isInteger(cost) || cost < 1) return false;
   const budget = runtimeConfig.youtubeChatQuotaBudget;
+  if (cost > budget) return false;
   const day = pacificQuotaDay();
   if (neonSql) {
     await neonReady;
@@ -471,10 +490,12 @@ app.get('/health/ready', async (_req, res) => {
 app.post('/api/youtube/quota/reserve', rateLimit(120, 60_000), auth, async (req, res) => {
   try {
     const kind = clean(req.body?.kind, 24);
-    if (kind !== 'chat_poll' && kind !== 'chat_send' && kind !== 'viewer_poll') {
+    if (kind !== 'chat_poll' && kind !== 'chat_send' && kind !== 'viewer_poll' && kind !== 'subscriber_poll' && kind !== 'chat_lookup') {
       return res.status(400).json({ error: 'invalid quota operation' });
     }
-    const allowed = await reserveYoutubeQuota(req.user.id, kind);
+    const count = kind === 'chat_send' ? (req.body.count ?? 1) : 1;
+    if (!Number.isSafeInteger(count) || count < 1) return res.status(400).json({ error: 'invalid chunk count' });
+    const allowed = await reserveYoutubeQuota(kind, count);
     res.json({
       allowed,
       day: pacificQuotaDay(),
@@ -489,10 +510,12 @@ app.post('/api/youtube/quota/reserve', rateLimit(120, 60_000), auth, async (req,
 });
 
 app.get('/api/config', (_req, res) => {
+  res.set('Cache-Control', 'no-store');
   res.json({ config: runtimeConfig, updatedAt: runtimeConfigUpdatedAt });
 });
 
 function adminAuth(req, res, next) {
+  res.set('Cache-Control', 'no-store');
   if (!ADMIN_PASSWORD) {
     return res.status(503).json({ error: 'ADMIN_PASSWORD is not configured on the server' });
   }
@@ -508,20 +531,20 @@ function adminAuth(req, res, next) {
 
 app.get('/api/admin/state', rateLimit(60, 60_000), adminAuth, async (_req, res) => {
   try {
-    const day = pacificQuotaDay();
+    const snapshotTime = Date.now();
+    const day = pacificQuotaDay(snapshotTime);
     const used = await getYoutubeQuotaUsed(day);
-    const rooms = [];
-    for (const [code, lr] of live.entries()) {
-      rooms.push({
-        code,
-        members: lr.members.size,
-        names: [...lr.members.values()].map((m) => m.user.name),
-      });
-    }
+    const open = neonSql
+      ? (await neonReady, await neonSql.query('SELECT code FROM talk_rooms WHERE closed_at IS NULL ORDER BY created_at DESC'))
+      : db.prepare('SELECT code FROM rooms WHERE closed_at IS NULL ORDER BY created_at DESC').all();
+    const rooms = open.map(({ code }) => {
+      const online = [...(live.get(code)?.members.values() || [])].filter(m => m.ws?.readyState === 1);
+      return { code, members: online.length, names: online.map(m => m.user.name) };
+    });
     res.json({
       config: runtimeConfig,
       updatedAt: runtimeConfigUpdatedAt,
-      quota: { day, used, budget: runtimeConfig.youtubeChatQuotaBudget },
+      quota: { day, used, resetsAt: nextPacificMidnight(snapshotTime), budget: runtimeConfig.youtubeChatQuotaBudget },
       server: {
         uptimeSec: Math.floor(process.uptime()),
         dbMode: neonSql ? 'neon' : 'sqlite',
@@ -553,8 +576,13 @@ app.put('/api/admin/config', rateLimit(30, 60_000), adminAuth, async (req, res) 
 app.post('/api/admin/rooms/:code/close', rateLimit(30, 60_000), adminAuth, async (req, res) => {
   const code = clean(req.params.code, 8).toUpperCase();
   if (!code) return res.status(400).json({ error: 'room code required' });
-  await closeRoom(code);
-  res.json({ ok: true });
+  try {
+    if (!await roomByCode(code)) return res.status(404).json({ error: 'Room already closed or unavailable' });
+    const voiceClosed = await closeRoom(code);
+    res.json({ ok: true, voiceClosed });
+  } catch {
+    res.status(500).json({ error: 'Room closure failed. Refresh and retry.' });
+  }
 });
 
 app.use('/admin', express.static(path.join(__dirname, 'admin')));
@@ -854,14 +882,14 @@ const server = http.createServer(app);
 const wss = new WebSocketServer({ server, path: '/ws', maxPayload: 64 * 1024 });
 
 function send(ws, obj) {
-  if (ws.readyState === 1) ws.send(JSON.stringify(obj));
+  if (ws?.readyState === 1) ws.send(JSON.stringify(obj));
 }
 function broadcast(code, obj, exceptUserId) {
   const lr = live.get(code);
   if (!lr) return;
   const data = JSON.stringify(obj);
   for (const m of lr.members.values()) {
-    if (m.user.id !== exceptUserId && m.ws.readyState === 1) m.ws.send(data);
+    if (m.user.id !== exceptUserId && m.ws?.readyState === 1) m.ws.send(data);
   }
 }
 async function closeRoom(code) {
@@ -873,6 +901,15 @@ async function closeRoom(code) {
     for (const m of lr.members.values()) { try { m.ws.close(1000, 'room closed'); } catch (_) {} }
     live.delete(code);
   }
+  if (LIVEKIT_URL && LIVEKIT_API_KEY && LIVEKIT_API_SECRET) {
+    try {
+      const voice = new RoomServiceClient(LIVEKIT_URL.replace(/^ws/, 'http'), LIVEKIT_API_KEY, LIVEKIT_API_SECRET);
+      await voice.deleteRoom(code);
+    } catch (e) {
+      if (e.status !== 404 && e.code !== 'not_found') return false;
+    }
+  }
+  return true;
 }
 async function leaveRoom(ws, explicit = false) {
   const code = ws.roomCode;
@@ -1018,7 +1055,7 @@ wss.on('connection', async (ws, req) => {
         out.writeUInt32BE(me.uid, 0);
         data.copy(out, 4);
         for (const m of lr.members.values()) {
-          if (m !== me && m.ws.readyState === 1 && m.ws.bufferedAmount < 256 * 1024) m.ws.send(out, { binary: true });
+          if (m !== me && m.ws?.readyState === 1 && m.ws.bufferedAmount < 256 * 1024) m.ws.send(out, { binary: true });
         }
         return;
       }

@@ -41,3 +41,40 @@ and binary voice frames (client sends ADPCM payload; server forwards `[uid:uint3
 Neon is primary when `NEON_DATABASE_URL` is set; otherwise SQLite is used locally. See `.env.example`
 and `Dockerfile`. The in-memory room presence and OAuth state require a single server instance (or
 sticky routing); persistent room/chat records and encrypted YouTube credentials are in Neon.
+
+## Admin and Android rollout
+
+Deploy this server directory first using Node 22 and npm ci. Keep the existing database,
+OAuth settings, encryption keys and LiveKit configuration. Set ADMIN_PASSWORD in the host's
+secret settings and use HTTPS. Open /admin/ and sign in. Verify /health/ready and /api/config
+before installing the paired Android build. Run node --test admin.test.js for a local SQLite
+smoke test using a temporary database.
+
+- YouTube controls have independent schedules for chat (5–300 seconds, also respects the
+  YouTube minimum), watching/views/likes together (10–300 seconds), and subscribers
+  (10–300 seconds). Defaults are 30/60/60 seconds. Save & Push Live updates connected
+  room sockets. Active linked broadcasts also refresh configuration without a room.
+- Polls, chat lookups and chat sends need a successful server reservation. Deploying only
+  the APK against an older backend can stop subscriber updates or chat discovery.
+  HTTP failures preserve previous counts. Server controls affect updated clients.
+- The dashboard shows a shared reservation budget. It counts planned requests, including
+  multiple chat chunks. It cannot measure the full Google Cloud project. Setup, channel
+  login, token retries, other clients and health checks can consume additional units.
+  Keep headroom and compare with Google Cloud. A new database day begins at midnight
+  America/Los_Angeles, including daylight saving changes. Prior days remain in storage.
+- Open rooms include empty and private rooms. Close marks the room closed, notifies and
+  disconnects current sockets, then requests LiveKit room deletion when configured.
+  Existing issued LiveKit access tokens cannot be revoked by this operation on all hosts.
+  A warning indicates unconfirmed voice disconnection. Use one server instance for
+  in-memory room state.
+
+## Device checks
+
+1. With YouTube enabled and one custom destination enabled, use two independent ingest
+   keys and sufficient upload capacity. Verify moving video and audio at both providers.
+2. Try a rejected test key on the secondary. Confirm the linked broadcast stays live.
+   A valid-looking key cannot be authenticated locally. Never share a stream key in logs.
+3. Disable the YouTube channel and confirm only the enabled custom destination receives
+   the next stream. Disable both and verify the app prompts for a destination.
+4. Change subscriber and video intervals separately in admin. Disable chat and verify
+   stats continue. Confirm rounded channel counts and the three icon badges on a small screen.

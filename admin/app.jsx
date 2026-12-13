@@ -70,7 +70,7 @@ function NumberField({ label, value, min, max, hint, onChange }) {
 }
 
 function AdminApp() {
-  const [password, setPassword] = useState(() => localStorage.getItem('us_admin_pw') || '');
+  const [password, setPassword] = useState(() => sessionStorage.getItem('us_admin_pw') || '');
   const [pwInput, setPwInput] = useState('');
   const [authed, setAuthed] = useState(false);
   const [tab, setTab] = useState('overview');
@@ -82,7 +82,10 @@ function AdminApp() {
   const [statusMsg, setStatusMsg] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
 
+  const pendingEdit = React.useRef(false);
+  const requestId = React.useRef(0);
   const fetchState = useCallback(async (pw) => {
+    const id = ++requestId.current;
     if (!pw) return;
     setLoading(true);
     setErrorMsg('');
@@ -91,24 +94,25 @@ function AdminApp() {
         headers: { Authorization: `Bearer ${pw}` },
       });
       const data = await res.json();
+      if (id !== requestId.current) return;
       if (!res.ok) {
         if (res.status === 401) {
-          localStorage.removeItem('us_admin_pw');
+          sessionStorage.removeItem('us_admin_pw');
           setAuthed(false);
         }
         throw new Error(data.error || 'Authentication failed');
       }
-      localStorage.setItem('us_admin_pw', pw);
+      sessionStorage.setItem('us_admin_pw', pw);
       setPassword(pw);
       setAuthed(true);
       setState(data);
-      setDraft((prev) => (prev && dirty ? prev : data.config));
+      if (!pendingEdit.current) setDraft(data.config);
     } catch (e) {
       setErrorMsg(e.message);
     } finally {
       setLoading(false);
     }
-  }, [dirty]);
+  }, []);
 
   useEffect(() => {
     if (password) fetchState(password);
@@ -122,6 +126,7 @@ function AdminApp() {
 
   const updateField = (key, val) => {
     setDraft((prev) => ({ ...prev, [key]: val }));
+    pendingEdit.current = true;
     setDirty(true);
     setStatusMsg('');
   };
@@ -141,6 +146,7 @@ function AdminApp() {
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Save failed');
+      pendingEdit.current = false;
       setDraft(data.config);
       setDirty(false);
       setStatusMsg('Saved & pushed live to connected apps');
@@ -153,23 +159,27 @@ function AdminApp() {
   };
 
   const closeRoom = async (code) => {
+    if (!window.confirm(`Close room ${code} and disconnect all members?`)) return;
     try {
       const res = await fetch(`/api/admin/rooms/${code}/close`, {
         method: 'POST',
         headers: { Authorization: `Bearer ${password}` },
       });
-      if (res.ok) {
-        setStatusMsg(`Closed Talk Room ${code}`);
-        fetchState(password);
-      }
+      const result = await res.json();
+      if (!res.ok) throw new Error(result.error || 'Unable to close room');
+      setStatusMsg(result.voiceClosed === false ? `Closed ${code}. LiveKit disconnect unconfirmed.` : `Closed Talk Room ${code}`);
+      fetchState(password);
     } catch (e) {
       setErrorMsg(e.message);
     }
   };
 
   const logout = () => {
-    localStorage.removeItem('us_admin_pw');
+    requestId.current++;
+    pendingEdit.current = false;
+    sessionStorage.removeItem('us_admin_pw');
     setPassword('');
+    setPwInput('');
     setAuthed(false);
     setState(null);
     setDraft(null);
@@ -237,7 +247,7 @@ function AdminApp() {
     { id: 'overview', label: 'Overview' },
     { id: 'youtube', label: 'YouTube' },
     { id: 'talk', label: 'Talk Rooms' },
-    { id: 'rooms', label: `Live (${state?.rooms?.length || 0})` },
+    { id: 'rooms', label: `Open (${state?.rooms?.length || 0})` },
   ];
 
   return (
@@ -277,7 +287,7 @@ function AdminApp() {
             </button>
             <button
               onClick={logout}
-              className="hidden sm:inline-flex px-3 py-2 rounded-xl bg-[#172033] border border-slate-400/15 text-xs font-medium text-[#94A3B8] hover:text-red-300"
+              className="inline-flex px-2 py-2 rounded-xl bg-[#172033] border border-slate-400/15 text-xs font-medium text-[#94A3B8] hover:text-red-300"
             >
               Logout
             </button>
@@ -331,11 +341,16 @@ function AdminApp() {
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
               <div className="glass-card rounded-2xl p-4 space-y-2 sm:col-span-2">
                 <div className="flex items-center justify-between text-xs">
-                  <span className="text-[#94A3B8]">YouTube Quota Used ({state?.quota?.day})</span>
+                  <span className="text-[#94A3B8]">Reserved polling & chat units ({state?.quota?.day})</span>
                   <span className="font-mono font-semibold text-[#F8FAFC]">
-                    {state?.quota?.used || 0} / {draft.youtubeChatQuotaBudget} units ({quotaPct}%)
+                    {state?.quota?.used || 0} / {state?.quota?.budget} units ({quotaPct}%)
                   </span>
                 </div>
+                <p className="text-xs text-slate-300">
+                  {Math.max(0, state.quota.budget - state.quota.used)} remaining · Resets at midnight Pacific
+                  {state.quota.resetsAt && ' · ' + new Date(state.quota.resetsAt).toLocaleString(undefined, {timeZoneName:'short'})}
+                </p>
+                <p className="text-xs text-slate-400">Shared app reservations only. Check Google Cloud for total project usage including broadcast setup, health checks and retries.</p>
                 <div className="w-full h-2.5 rounded-full bg-[#0B1220] border border-slate-400/15 overflow-hidden">
                   <div
                     className={`h-full transition-all ${quotaPct > 85 ? 'bg-red-500' : 'bg-[#2563EB]'}`}
@@ -344,7 +359,7 @@ function AdminApp() {
                 </div>
               </div>
               <div className="glass-card rounded-2xl p-4 flex flex-col justify-between">
-                <span className="text-xs text-[#94A3B8]">Live Talk Rooms / Sockets</span>
+                <span className="text-xs text-[#94A3B8]">Open Talk Rooms / Sockets</span>
                 <div className="text-2xl font-bold text-[#F8FAFC] font-mono">
                   {state?.server?.activeRooms || 0} <span className="text-sm font-normal text-[#60A5FA]">/ {state?.server?.wsClients || 0} WS</span>
                 </div>
@@ -357,7 +372,7 @@ function AdminApp() {
             <section className="glass-card rounded-2xl p-4 sm:p-5 space-y-4">
               <div>
                 <h2 className="text-base font-bold text-[#F8FAFC]">YouTube Live Polling &amp; Quota</h2>
-                <p className="text-xs text-[#94A3B8]">Controls live chat polling, viewer/likes polling, and daily API quota units.</p>
+                <p className="text-xs text-[#94A3B8]">Controls live chat polling, video stats, subscribers, and daily API quota units.</p>
               </div>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                 <Toggle
@@ -367,11 +382,13 @@ function AdminApp() {
                   onChange={(v) => updateField('youtubeChatEnabled', v)}
                 />
                 <Toggle
-                  label="Live Viewers & Likes Polling"
+                  label="Live Watching, Views & Likes Polling"
                   subtitle="Enable or pause videos.list live stats polling"
                   checked={draft.youtubeViewerStatsEnabled}
                   onChange={(v) => updateField('youtubeViewerStatsEnabled', v)}
                 />
+                <Toggle label="YouTube subscribers" subtitle="Separate channels.list request shared by all count badges"
+                  checked={draft.youtubeSubscriberStatsEnabled} onChange={(v) => updateField('youtubeSubscriberStatsEnabled', v)} />
                 <Toggle
                   label="Zero-Quota No-Data Warning"
                   subtitle="Alert the broadcaster in-app if RTMP upload stalls (0 YouTube quota units)"
@@ -399,7 +416,7 @@ function AdminApp() {
                   onChange={(sec) => updateField('youtubeChatPollIntervalMs', sec * 1000)}
                 />
                 <SliderField
-                  label="Viewers & Likes Poll Interval"
+                  label="Watching, Views & Likes Poll Interval"
                   value={Math.round(draft.youtubeViewerPollIntervalMs / 1000)}
                   min={10}
                   max={300}
@@ -408,6 +425,10 @@ function AdminApp() {
                   hint="Controls concurrent viewers & likes refresh rate"
                   onChange={(sec) => updateField('youtubeViewerPollIntervalMs', sec * 1000)}
                 />
+                <SliderField label="Subscriber Poll Interval" min={10} max={300} step={5} unit="s"
+                  value={Math.round(draft.youtubeSubscriberPollIntervalMs / 1000)}
+                  hint={`${Math.ceil(3600000 / draft.youtubeSubscriberPollIntervalMs)} max reads/hour per stream. YouTube rounds counts.`}
+                  onChange={(sec) => updateField('youtubeSubscriberPollIntervalMs', sec * 1000)} />
                 <NumberField
                   label="Daily Quota Budget"
                   value={draft.youtubeChatQuotaBudget}
@@ -416,25 +437,27 @@ function AdminApp() {
                   hint="Project-wide Pacific-day ceiling"
                   onChange={(v) => updateField('youtubeChatQuotaBudget', v)}
                 />
-                <div className="grid grid-cols-3 gap-2">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                   <NumberField
                     label="Poll Units"
                     value={draft.youtubeChatPollUnits}
-                    min={1}
+                    min={5}
                     max={100}
                     onChange={(v) => updateField('youtubeChatPollUnits', v)}
                   />
                   <NumberField
                     label="Send Units"
                     value={draft.youtubeChatSendUnits}
-                    min={1}
+                    min={20}
                     max={200}
                     onChange={(v) => updateField('youtubeChatSendUnits', v)}
                   />
+                  <NumberField label="Sub Units" value={draft.youtubeSubscriberPollUnits} min={1} max={50}
+                    onChange={(v) => updateField('youtubeSubscriberPollUnits', v)} />
                   <NumberField
                     label="Stats Units"
                     value={draft.youtubeViewerPollUnits}
-                    min={0}
+                    min={1}
                     max={50}
                     onChange={(v) => updateField('youtubeViewerPollUnits', v)}
                   />
@@ -517,13 +540,13 @@ function AdminApp() {
             <section className="glass-card rounded-2xl p-4 sm:p-5 space-y-3">
               <div className="flex items-center justify-between">
                 <div>
-                  <h2 className="text-base font-bold text-[#F8FAFC]">Active Talk Rooms</h2>
+                  <h2 className="text-base font-bold text-[#F8FAFC]">Open Talk Rooms</h2>
                   <p className="text-xs text-[#94A3B8]">Monitor live rooms and force-close if needed.</p>
                 </div>
               </div>
               {(!state?.rooms || state.rooms.length === 0) ? (
                 <div className="p-4 rounded-xl bg-[#0B1220]/80 border border-slate-400/10 text-xs text-[#64748B]">
-                  No active Talk Rooms right now.
+                  No open Talk Rooms right now.
                 </div>
               ) : (
                 <div className="space-y-2">
