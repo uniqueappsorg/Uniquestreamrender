@@ -5,7 +5,7 @@ const email = 'uniqueappsorg@gmail.com';
 const contact = '<a href="mailto:' + email + '">' + email + '</a>';
 const revoke = '<a href="https://myaccount.google.com/connections">Google Account connections</a>';
 const yt = '<a href="https://www.youtube.com/t/terms">YouTube Terms of Service</a>';
-const brand = '<a class="brand" href="/"><svg aria-hidden="true" viewBox="0 0 325 300"><image href="/assets/logo.png" width="1616" height="300"/></svg>UniqueStream</a>';
+const brand = '<a class="brand" href="/"><img src="/assets/mark.svg" alt="" width="42" height="42">UniqueStream</a>';
 const pages = {
   help: ['Help centre', 'Your first stream', [
     ['01   Connect your channel', 'On the Welcome page, read the policies and select Agree and continue. Sign in with Google, tap Continue and review the required permissions. Then open Platforms, choose YouTube and grant access to the channel you want to use. Check that live streaming is enabled on that channel.'],
@@ -14,6 +14,9 @@ const pages = {
     ['04   Start and stop', 'Start the stream and approve Android screen sharing. Use the floating controls to mute your mic or end the stream. Confirm the broadcast has ended in YouTube Studio.'],
     ['How do I use Game Voice Chat?', 'Open Settings → Game voice-chat compatibility, read the Mic Share explanation and tap Continue. In Android Accessibility settings, select UniqueStream Mic Share and enable it. Return to UniqueStream and test your microphone with a private stream. Some games and devices prevent microphone sharing.'],
     ['How do I turn it off?', 'Turn off Game voice-chat compatibility in UniqueStream Settings. To disable the service itself, open Android Settings → Accessibility → UniqueStream Mic Share and switch it off. Normal streaming does not require Accessibility.'],
+    ['Need help signing in?', 'On the Welcome screen, select Agree and continue, then Sign in with Google. Choose a Google account and wait for your email to appear. Tap Continue to review permissions. After granting access, return to UniqueStream and tap Continue again to enter the app.', 'sign-in'],
+    ['Google sign-in did not finish', 'Check your connection and update Google Play services. If you closed the account picker, tap Sign in with Google again. If you see an OAuth client ID error, <a href="/contact">contact support</a> with your Android version, app version and where you installed the app. Never send a password or sign-in code.'],
+    ['Is YouTube sign-in separate?', 'Yes. Google sign-in creates your UniqueStream profile. To connect a channel, open Platforms and choose YouTube after setup.'],
     ['Chat missing or delayed?', 'Check that live chat is enabled for the broadcast. Audience settings, network delays and API limits can affect chat. Check YouTube Studio if the overlay stops updating.'],
     ['Stream keeps reconnecting?', 'Try a stable connection and lower the video bitrate or resolution. If the issue continues, <a href="/contact">send a support request</a>.']
   ]],
@@ -72,7 +75,7 @@ const home = `<section class="hero"><div><small>ANDROID 10+ &nbsp; / &nbsp; LIVE
 <article><small>02 / AUDIO</small><h3>Voice and game audio</h3><p>Mix game audio with your mic. Try optional Mic Share for in-game voice chat or bring friends into a Talk Room.</p></article>
 <article><small>03 / OVERLAYS</small><h3>Live chat</h3><p>Follow YouTube messages and access stream controls from a floating overlay.</p></article></div></section>`;
 function render(page) {
-  const body = page ? `<section class="copy"><small>${page[0]}</small><h1>${page[1]}</h1>${page[2].map(([h,p]) => `<h2>${h}</h2><p>${p}</p>`).join('')}</section>` : home;
+  const body = page ? `<section class="copy"><small>${page[0]}</small><h1>${page[1]}</h1>${page[2].map(([h,p,id]) => `<h2${id ? ' id="' + id + '"' : ''}>${h}</h2><p>${p}</p>`).join('')}</section>` : home;
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${page ? page[1] : 'Android screen streaming'} · UniqueStream</title><link rel="stylesheet" href="/assets/site.css"></head>
 <body><header>${brand}<nav><a href="/#features">Features</a><a href="/help">Help</a><a href="/contact">Support</a></nav></header>

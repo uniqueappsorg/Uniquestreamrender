@@ -88,6 +88,7 @@ test('admin controls, shared budget and open rooms', {timeout: 15000}, async t =
       assert.match(html, /Mic Share/);
       assert.match(html, /Accessibility/);
     }
+    if (route === '/help') assert.match(html, /id="sign-in">Need help signing in/);
     if (route === '/licenses') {
       const files = [...html.matchAll(/href="(\/assets\/licenses\/[^"]+)"/g)];
       assert.equal(files.length, 6);
@@ -100,7 +101,7 @@ test('admin controls, shared budget and open rooms', {timeout: 15000}, async t =
     assert.doesNotMatch(html, /admin\/app\.js/);
   }
   assert.match(await (await fetch(origin + '/admin')).text(), /admin\/app\.js/);
-  for (const file of ['/admin/app.js','/admin/styles.css','/assets/logo.png','/assets/scene.svg','/assets/site.css']) {
+  for (const file of ['/admin/app.js','/admin/styles.css','/assets/mark.svg', '/assets/logo.png','/assets/scene.svg','/assets/site.css']) {
     assert.equal((await fetch(origin + file)).status, 200);
   }
   const db = new (require('better-sqlite3'))(path.join(cwd,'test.db'));
