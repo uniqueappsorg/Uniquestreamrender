@@ -84,6 +84,10 @@ test('admin controls, shared budget and open rooms', {timeout: 15000}, async t =
     assert.equal(page.status, 200);
     const html = await page.text();
     assert.match(html, /UniqueStream/);
+    if (route === '/') {
+      const head = html.match(/<head>([\s\S]*?)<\/head>/i);
+      assert.ok(head && head[1].includes('<meta name="google-site-verification" content="8GzYf6cSxKoolnzqqPfmDRSGWqZxuUIk_MtMSoKoX04" />'));
+    }
     if (['/terms','/privacy','/help'].includes(route)) {
       assert.match(html, /Mic Share/);
       assert.match(html, /Accessibility/);

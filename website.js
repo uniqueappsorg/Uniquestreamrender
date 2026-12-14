@@ -77,6 +77,7 @@ const home = `<section class="hero"><div><small>ANDROID 10+ &nbsp; / &nbsp; LIVE
 function render(page) {
   const body = page ? `<section class="copy"><small>${page[0]}</small><h1>${page[1]}</h1>${page[2].map(([h,p,id]) => `<h2${id ? ' id="' + id + '"' : ''}>${h}</h2><p>${p}</p>`).join('')}</section>` : home;
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+${page ? '' : '<meta name="google-site-verification" content="8GzYf6cSxKoolnzqqPfmDRSGWqZxuUIk_MtMSoKoX04" />'}
 <title>${page ? page[1] : 'Android screen streaming'} · UniqueStream</title><link rel="stylesheet" href="/assets/site.css"></head>
 <body><header>${brand}<nav><a href="/#features">Features</a><a href="/help">Help</a><a href="/contact">Support</a></nav></header>
 <main>${body}</main><footer><span>© 2026 Unique Apps</span><a href="/about">About</a><a href="/privacy">Privacy policy</a><a href="/terms">Terms</a><a href="/licenses">Licences</a><a href="/delete-account">Delete account</a><a href="/contact">Contact</a></footer></body></html>`;
