@@ -79,11 +79,24 @@ test('admin controls, shared budget and open rooms', {timeout: 15000}, async t =
   await call('rooms/' + code, token, undefined, 404);
 
   const origin = 'http://127.0.0.1:' + port;
-  for (const route of ['/', '/about', '/privacy', '/help', '/contact', '/terms', '/delete-account', '/support']) {
+  for (const route of ['/', '/about', '/privacy', '/help', '/contact', '/terms', '/licenses', '/licences', '/delete-account', '/support']) {
     const page = await fetch(origin + route);
     assert.equal(page.status, 200);
     const html = await page.text();
     assert.match(html, /UniqueStream/);
+    if (['/terms','/privacy','/help'].includes(route)) {
+      assert.match(html, /Mic Share/);
+      assert.match(html, /Accessibility/);
+    }
+    if (route === '/licenses') {
+      const files = [...html.matchAll(/href="(\/assets\/licenses\/[^"]+)"/g)];
+      assert.equal(files.length, 6);
+      for (const [, file] of files) {
+        const response = await fetch(origin + file);
+        assert.equal(response.status, 200);
+        assert.ok((await response.text()).length > 200);
+      }
+    }
     assert.doesNotMatch(html, /admin\/app\.js/);
   }
   assert.match(await (await fetch(origin + '/admin')).text(), /admin\/app\.js/);

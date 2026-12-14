@@ -9,7 +9,7 @@ node server.js
 ## Website and account release
 
 The public home is at `/`. Routes include `/about`, `/help`, `/contact`, `/support`,
-`/privacy`, `/terms` and `/delete-account`. The admin console is at `/admin`.
+`/privacy`, `/terms`, `/licenses` and `/delete-account`. The admin console is at `/admin`.
 The repository includes compiled admin assets. To rebuild after changing admin/app.jsx,
 run `cd admin-build && npm ci && npm run build` on Node 22 and include both output files
 from admin/ in the deployment. No browser-side CDN build is needed.
