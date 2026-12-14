@@ -14,8 +14,17 @@ test('admin controls, shared budget and open rooms', {timeout: 15000}, async t =
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'unique-admin-'));
   const password = randomBytes(24).toString('hex');
   const port = 20000 + Math.floor(Math.random() * 20000);
-  const server = spawn(process.execPath, [path.join(__dirname, 'server.js')], {
-    cwd, env: { NODE_PATH: process.env.NODE_PATH, PORT: String(port), ADMIN_PASSWORD: password, DB_PATH: './test.db' },
+  const google = path.join(cwd, 'fake-google.cjs');
+  fs.writeFileSync(google, `
+    global.fetch = async (url, options) => {
+      if (url === 'https://openidconnect.googleapis.com/v1/userinfo')
+        return Response.json({sub:'google-1', email:'creator@example.org', email_verified:true});
+      if (url === 'https://oauth2.googleapis.com/tokeninfo')
+        return Response.json({sub:'google-1', aud:options.body.get('access_token'), expires_in:3600});
+      throw Error('Unexpected external request');
+    };`);
+  const server = spawn(process.execPath, ['--require', google, path.join(__dirname, 'server.js')], {
+    cwd, env: { GOOGLE_ANDROID_CLIENT_IDS: 'android-test', NODE_PATH: process.env.NODE_PATH, PORT: String(port), ADMIN_PASSWORD: password, DB_PATH: './test.db' },
     stdio: ['ignore', 'pipe', 'inherit']
   });
   t.after(() => { server.kill(); fs.rmSync(cwd, {recursive:true, force:true}); });
@@ -46,6 +55,7 @@ test('admin controls, shared budget and open rooms', {timeout: 15000}, async t =
   await call('admin/config', password, {youtubeSubscriberStatsEnabled:true});
   for (const op of ['subscriber_poll', 'viewer_poll', 'chat_poll', 'chat_lookup']) assert.ok(await reserve(op));
   assert.equal(await reserve('chat_send'), false);
+  assert.equal(config.youtubeStreamListEnabled, true);
   const {code} = await call('rooms', token, {isPublic:false});
   const state = await call('admin/state');
   assert.equal(state.quota.used, 8);
@@ -67,4 +77,63 @@ test('admin controls, shared budget and open rooms', {timeout: 15000}, async t =
   await closed;
   assert.equal((await call('admin/state')).rooms.length, 0);
   await call('rooms/' + code, token, undefined, 404);
+
+  const origin = 'http://127.0.0.1:' + port;
+  for (const route of ['/', '/about', '/privacy', '/help', '/contact', '/terms', '/delete-account', '/support']) {
+    const page = await fetch(origin + route);
+    assert.equal(page.status, 200);
+    const html = await page.text();
+    assert.match(html, /UniqueStream/);
+    assert.doesNotMatch(html, /admin\/app\.js/);
+  }
+  assert.match(await (await fetch(origin + '/admin')).text(), /admin\/app\.js/);
+  for (const file of ['/admin/app.js','/admin/styles.css','/assets/logo.png','/assets/scene.svg','/assets/site.css']) {
+    assert.equal((await fetch(origin + file)).status, 200);
+  }
+  const db = new (require('better-sqlite3'))(path.join(cwd,'test.db'));
+  t.after(() => db.close());
+  db.prepare('UPDATE youtube_quota_usage SET units=80').run();
+  assert.equal(await reserve('subscriber_poll'), false);
+  assert.equal(await reserve('viewer_poll'), false);
+  assert.equal(await reserve('chat_poll'), true);
+  const big = await call('admin/config', password, {youtubeChatQuotaBudget:5000000});
+  assert.equal(big.config.youtubeChatQuotaBudget, 5000000);
+  const other = await call('auth/guest', '', {});
+  const account = await call('account', token);
+  const remove = (key, id) => fetch(origin + '/api/account', {
+    method:'DELETE', headers:{ Authorization:'Bearer ' + key, 'Content-Type':'application/json' },
+    body: JSON.stringify({confirm:'DELETE', accountId:id})
+  });
+  assert.equal((await remove(other.token,account.id)).status,400);
+  assert.equal((await remove('',account.id)).status,401);
+  const owned = await call('rooms',token,{isPublic:true});
+  const insert = db.prepare('INSERT INTO messages(room_code,user_id,name,text,ts) VALUES (?,?,?,?,?)');
+  insert.run(owned.code,other.user.id,'Other','Room history',Date.now());
+  insert.run('OLD',account.id,'Guest','Own message',Date.now());
+  insert.run('OLD',other.user.id,'Other','Unrelated',Date.now());
+  assert.equal((await remove(token,account.id)).status,200);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM users WHERE id=?').get(account.id).n,0);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM sessions WHERE user_id=?').get(account.id).n,0);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM rooms WHERE host_id=?').get(account.id).n,0);
+  assert.deepEqual(db.prepare('SELECT text FROM messages').all(), [{text:'Unrelated'}]);
+  await call('account',token,undefined,401);
+  await call('rooms/' + owned.code,other.token,undefined,404);
+  assert.equal((await call('account',other.token)).id,other.user.id);
+
+  await call('youtube/oauth/start', other.token, {}, 403);
+  await call('auth/google', other.token, {accessToken:'wrong-client'}, 401);
+  const profile = await call('auth/google',other.token,{accessToken:'android-test'});
+  assert.equal(profile.user.id,other.user.id);
+  await call('account',other.token,undefined,401);
+  assert.equal((await call('account',profile.token)).email, 'creator@example.org');
+  const second = await call('auth/google','',{accessToken:'android-test'});
+  assert.equal(second.user.id,profile.user.id);
+  assert.equal((await remove(profile.token, profile.user.id)).status,200);
+  await call('account',second.token,undefined,401);
+  const guest = await call('auth/guest','',{});
+  const logout = await fetch(origin + '/api/session', {
+    method:'DELETE', headers:{Authorization:'Bearer ' + guest.token}
+  });
+  assert.equal(logout.status,200);
+  await call('account',guest.token,undefined,401);
 });

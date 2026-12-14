@@ -1,4 +1,4 @@
-# UniqueStream Talk server
+# UniqueStream website and Talk server
 
 Node 22, Express, SQLite (better-sqlite3), Neon Postgres, WebSocket, and LiveKit token service.
 
@@ -6,6 +6,36 @@ Node 22, Express, SQLite (better-sqlite3), Neon Postgres, WebSocket, and LiveKit
 npm install
 node server.js
 ```
+## Website and account release
+
+The public home is at `/`. Routes include `/about`, `/help`, `/contact`, `/support`,
+`/privacy`, `/terms` and `/delete-account`. The admin console is at `/admin`.
+The repository includes compiled admin assets. To rebuild after changing admin/app.jsx,
+run `cd admin-build && npm ci && npm run build` on Node 22 and include both output files
+from admin/ in the deployment. No browser-side CDN build is needed.
+
+Before rolling out the Android build, set `GOOGLE_ANDROID_CLIENT_IDS` to a comma-separated
+list of the allowed Android OAuth client IDs, including the Play App Signing client.
+Keep the web client in `GOOGLE_CLIENT_ID`. Verify the registered signing fingerprints,
+authorized domain, exact HTTPS callback and consent screen in Google Cloud. Test profile
+sign-in first, then connect YouTube. Guest sessions can use Talk Rooms. A legacy guest
+with a linked YouTube channel must disconnect it before changing to a Google profile.
+Expired sessions require a new sign-in. Recheck the domain and support email in website.js
+and review privacy and retention statements against your hosting configuration.
+
+`GET /api/account` returns the current identity. `DELETE /api/session` signs out the
+current session. `DELETE /api/account` requires a signed-in session, matching accountId
+and explicit confirmation. Exercise deletion on a staging database before production.
+The web page offers email-based requests. Support staff must verify ownership and
+complete those requests. Never ask for a user password or a stream key.
+
+Updated clients try liveChatMessages.streamList. Set `YOUTUBE_STREAM_LIST=false`
+and restart the service for polling only. Test a private broadcast and compare usage
+in Cloud Console. The shared reservation budget defaults to 4,000 and supports up to
+10,000,000 units per Pacific day. The last 20% is reserved for chat while enabled.
+Changing this number does not grant Google quota. Keep the budget below the approved
+allocation to cover setup, retries and other API traffic.
+
 ## Deploy to Render
 
 Create a **Web Service** from this folder (or extract the supplied server ZIP and connect its Git
@@ -19,8 +49,7 @@ never upload `.env` or put secrets in Git:
 - Optional: `MAX_VOICE_FRAME` (default `1200`), `MAX_ROOM_MEMBERS` (default `12`). Render supplies `PORT`.
 
 The app's Talk server default is `https://uniquestreamrender.onrender.com`; if the Render service has
-a different hostname, update `TalkClient.DEFAULT_SERVER_URL` in the app and rebuild, or set the same
-URL through the app's Talk server preference before connecting. The app derives `wss://.../ws` from
+a different hostname, update `TalkClient.DEFAULT_SERVER_URL` in the app and rebuild, including the platform fallback URL. Profile sign-in and public links use the official host. The app derives `wss://.../ws` from
 that HTTPS URL for the real-time room connection.
 
 Set the variables in `.env.example` in the hosting environment (do not commit a `.env`). The supplied
@@ -36,7 +65,7 @@ REST: `POST /api/auth/guest`, `POST /api/auth/google`, `POST /api/youtube/oauth/
 `GET /api/youtube/oauth/callback`, `GET /api/youtube/oauth/status`,
 `POST /api/youtube/oauth/access-token`, `POST /api/livekit/token`, `GET/POST /api/rooms`,
 `GET /api/rooms/:code`, `GET /api/rooms/:code/messages`, `DELETE /api/rooms/:code`, `GET /health`.
-WebSocket: `/ws?token=...` - JSON text frames (`join`, `leave`, `chat`, `mute_self`, `raise_hand`, `react`, `host`)
+WebSocket: `/ws` with the Authorization Bearer header - JSON text frames (`join`, `leave`, `chat`, `mute_self`, `raise_hand`, `react`, `host`)
 and binary voice frames (client sends ADPCM payload; server forwards `[uid:uint32 BE][payload]`).
 Neon is primary when `NEON_DATABASE_URL` is set; otherwise SQLite is used locally. See `.env.example`
 and `Dockerfile`. The in-memory room presence and OAuth state require a single server instance (or

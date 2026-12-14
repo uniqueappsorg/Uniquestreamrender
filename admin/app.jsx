@@ -1,3 +1,6 @@
+import React from 'react';
+import { createRoot } from 'react-dom/client';
+
 const { useState, useEffect, useCallback } = React;
 
 function Toggle({ checked, onChange, label, subtitle }) {
@@ -70,7 +73,7 @@ function NumberField({ label, value, min, max, hint, onChange }) {
 }
 
 function AdminApp() {
-  const [password, setPassword] = useState(() => sessionStorage.getItem('us_admin_pw') || '');
+  const [password, setPassword] = useState('');
   const [pwInput, setPwInput] = useState('');
   const [authed, setAuthed] = useState(false);
   const [tab, setTab] = useState('overview');
@@ -97,12 +100,12 @@ function AdminApp() {
       if (id !== requestId.current) return;
       if (!res.ok) {
         if (res.status === 401) {
-          sessionStorage.removeItem('us_admin_pw');
+          setPassword('');
           setAuthed(false);
         }
         throw new Error(data.error || 'Authentication failed');
       }
-      sessionStorage.setItem('us_admin_pw', pw);
+      setPwInput('');
       setPassword(pw);
       setAuthed(true);
       setState(data);
@@ -115,7 +118,7 @@ function AdminApp() {
   }, []);
 
   useEffect(() => {
-    if (password) fetchState(password);
+    sessionStorage.removeItem('us_admin_pw');
   }, []);
 
   useEffect(() => {
@@ -433,7 +436,7 @@ function AdminApp() {
                   label="Daily Quota Budget"
                   value={draft.youtubeChatQuotaBudget}
                   min={100}
-                  max={100000}
+                  max={10000000}
                   hint="Project-wide Pacific-day ceiling"
                   onChange={(v) => updateField('youtubeChatQuotaBudget', v)}
                 />
@@ -600,4 +603,4 @@ function AdminApp() {
   );
 }
 
-ReactDOM.createRoot(document.getElementById('root')).render(<AdminApp />);
+createRoot(document.getElementById('root')).render(<AdminApp />);

@@ -47,6 +47,7 @@ const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || '';
 const SESSION_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 
 const DEFAULT_CONFIG = {
+  youtubeStreamListEnabled: process.env.YOUTUBE_STREAM_LIST !== 'false',
   youtubeChatEnabled: true,
   youtubeViewerStatsEnabled: true,
   youtubeChatPollIntervalMs: 30_000,
@@ -86,7 +87,7 @@ const GOOGLE_APP_REDIRECT_URI = process.env.GOOGLE_APP_REDIRECT_URI || 'uniquest
 const YOUTUBE_TOKEN_ENCRYPTION_KEY = process.env.YOUTUBE_TOKEN_ENCRYPTION_KEY || '';
 const neonSql = NEON_DATABASE_URL ? (() => {
   const pool = new Pool({ connectionString: NEON_DATABASE_URL });
-  return { query: async (text, params = []) => (await pool.query(text, params)).rows };
+  return { pool, query: async (text, params = []) => (await pool.query(text, params)).rows };
 })() : null;
 let neonReady = Promise.resolve();
 
@@ -132,7 +133,7 @@ CREATE INDEX IF NOT EXISTS idx_messages_room ON messages(room_code, id);
   updateUser: db.prepare('UPDATE users SET name = ?, avatar = COALESCE(?, avatar), email = COALESCE(?, email) WHERE id = ?'),
   updateProfile: db.prepare('UPDATE users SET name = ?, avatar = ? WHERE id = ?'),
   insertSession: db.prepare('INSERT INTO sessions (token, user_id, created_at) VALUES (?,?,?)'),
-  sessionUser: db.prepare('SELECT u.* FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token = ?'),
+  sessionUser: db.prepare('SELECT u.*, s.created_at AS session_created_at FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token = ?'),
   insertRoom: db.prepare('INSERT INTO rooms (code, name, topic, host_id, is_public, open_mic, max_members, created_at) VALUES (?,?,?,?,?,?,?,?)'),
   roomByCode: db.prepare('SELECT * FROM rooms WHERE code = ? AND closed_at IS NULL'),
   publicRooms: db.prepare('SELECT * FROM rooms WHERE is_public = 1 AND closed_at IS NULL ORDER BY created_at DESC LIMIT 50'),
@@ -202,6 +203,7 @@ function sanitizeConfig(raw) {
   };
   const bool = (v, fallback) => (typeof v === 'boolean' ? v : fallback);
   return {
+    youtubeStreamListEnabled: DEFAULT_CONFIG.youtubeStreamListEnabled,
     youtubeChatEnabled: bool(raw?.youtubeChatEnabled, runtimeConfig.youtubeChatEnabled),
     youtubeViewerStatsEnabled: bool(raw?.youtubeViewerStatsEnabled, runtimeConfig.youtubeViewerStatsEnabled),
     youtubeChatPollIntervalMs: num(raw?.youtubeChatPollIntervalMs, 5_000, 300_000, runtimeConfig.youtubeChatPollIntervalMs),
@@ -209,7 +211,7 @@ function sanitizeConfig(raw) {
     youtubeSubscriberPollIntervalMs: num(raw?.youtubeSubscriberPollIntervalMs, 10000, 300000, runtimeConfig.youtubeSubscriberPollIntervalMs),
     youtubeSubscriberPollUnits: num(raw?.youtubeSubscriberPollUnits, 1, 50, runtimeConfig.youtubeSubscriberPollUnits),
     youtubeViewerPollIntervalMs: num(raw?.youtubeViewerPollIntervalMs, 10_000, 300_000, runtimeConfig.youtubeViewerPollIntervalMs),
-    youtubeChatQuotaBudget: num(raw?.youtubeChatQuotaBudget, 100, 100_000, runtimeConfig.youtubeChatQuotaBudget),
+    youtubeChatQuotaBudget: num(raw?.youtubeChatQuotaBudget, 100, 10_000_000, runtimeConfig.youtubeChatQuotaBudget),
     youtubeChatPollUnits: num(raw?.youtubeChatPollUnits, 5, 100, runtimeConfig.youtubeChatPollUnits),
     youtubeChatSendUnits: num(raw?.youtubeChatSendUnits, 20, 200, runtimeConfig.youtubeChatSendUnits),
     youtubeViewerPollUnits: num(raw?.youtubeViewerPollUnits, 1, 50, runtimeConfig.youtubeViewerPollUnits),
@@ -304,7 +306,7 @@ async function sessionUser(token) {
     'SELECT u.* FROM talk_sessions s JOIN talk_users u ON u.id=s.user_id WHERE s.token=$1 AND s.created_at >= $2', [token, validAfter]
   ))[0] || null; }
   const row = q.sessionUser.get(token) || null;
-  return row && row.created_at >= validAfter ? row : null;
+  return row && row.session_created_at >= validAfter ? row : null;
 }
 
 const pacificDate = new Intl.DateTimeFormat('en-CA', {
@@ -332,7 +334,10 @@ async function reserveYoutubeQuota(kind, count) {
     subscriber_poll: cfg.youtubeSubscriberStatsEnabled && cfg.youtubeSubscriberPollUnits,
   }[kind];
   if (!Number.isInteger(cost) || cost < 1) return false;
-  const budget = runtimeConfig.youtubeChatQuotaBudget;
+  // Keep the last fifth of the shared allowance for chat while chat is enabled.
+  const stats = kind === 'viewer_poll' || kind === 'subscriber_poll';
+  const budget = stats && cfg.youtubeChatEnabled
+    ? Math.floor(cfg.youtubeChatQuotaBudget * 0.8) : cfg.youtubeChatQuotaBudget;
   if (cost > budget) return false;
   const day = pacificQuotaDay();
   if (neonSql) {
@@ -470,6 +475,10 @@ function rateLimit(max, windowMs) {
     next();
   };
 }
+app.use('/api', (_req, res, next) => {
+  res.set('Cache-Control', 'no-store');
+  next();
+});
 app.use('/api/auth', rateLimit(30, 60_000));
 app.get('/health', (_req, res) => res.json({ ok: true, rooms: live.size, time: now() }));
 app.get('/health/ready', async (_req, res) => {
@@ -585,7 +594,17 @@ app.post('/api/admin/rooms/:code/close', rateLimit(30, 60_000), adminAuth, async
   }
 });
 
-app.use('/admin', express.static(path.join(__dirname, 'admin')));
+require('./website')(app);
+app.use('/admin', (_req, res, next) => {
+  res.set({
+    'Cache-Control': 'no-store',
+    'Content-Security-Policy': "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'",
+    'X-Content-Type-Options': 'nosniff',
+    'Referrer-Policy': 'no-referrer'
+  });
+  next();
+});
+app.use('/admin', express.static(path.join(__dirname, 'admin'), {redirect: false}));
 app.get('/admin', (_req, res) => res.sendFile(path.join(__dirname, 'admin', 'index.html')));
 
 async function auth(req, res, next) {
@@ -601,6 +620,85 @@ async function auth(req, res, next) {
     res.status(503).json({ error: 'authentication service unavailable' });
   }
 }
+
+// Only the authenticated principal can delete their own account. Never accept a target ID.
+app.get('/api/account', auth, (req, res) => {
+  res.set('Cache-Control', 'no-store').json({ id: req.user.id, email: req.user.email || '' });
+});
+
+app.delete('/api/session', auth, async (req, res) => {
+  const token = req.headers.authorization.slice(7);
+  try {
+    if (neonSql) await neonSql.query('DELETE FROM talk_sessions WHERE token=$1', [token]);
+    else db.prepare('DELETE FROM sessions WHERE token=?').run(token);
+    for (const [state, pending] of pendingYoutubeOAuth) {
+      if (pending.session === token) pendingYoutubeOAuth.delete(state);
+    }
+    for (const ws of wss.clients) if (ws.authToken === token) ws.close(1000, 'signed out');
+    res.json({ ok: true });
+  } catch { res.status(503).json({ error: 'Sign out failed' }); }
+});
+
+async function eraseAccount(id) {
+  const statements = [
+    'DELETE FROM messages WHERE user_id=? OR room_code IN (SELECT code FROM rooms WHERE host_id=?)',
+    'DELETE FROM rooms WHERE host_id=?',
+    'DELETE FROM youtube_credentials WHERE user_id=?',
+    'DELETE FROM sessions WHERE user_id=?',
+    'DELETE FROM users WHERE id=?'
+  ];
+  if (!neonSql) {
+    db.transaction(() => {
+      for (const sql of statements) db.prepare(sql).run(...(sql.includes(' OR ') ? [id, id] : [id]));
+    })();
+    return;
+  }
+  const client = await neonSql.pool.connect();
+  try {
+    await client.query('BEGIN');
+    await client.query('SELECT id FROM talk_users WHERE id=$1 FOR UPDATE', [id]);
+    for (const sql of statements) {
+      const pg = sql.replace(/\b(messages|rooms|sessions|users)\b/g, 'talk_$1').replaceAll('?', '$1');
+      await client.query(pg, [id]);
+    }
+    await client.query('COMMIT');
+  } catch (err) {
+    await client.query('ROLLBACK');
+    throw err;
+  } finally { client.release(); }
+}
+
+app.delete('/api/account', rateLimit(10, 60000), auth, async (req, res) => {
+  const id = req.user.id;
+  if (req.body?.confirm !== 'DELETE' || req.body?.accountId !== id) {
+    return res.status(400).json({ error: 'Confirm the current account first' });
+  }
+  try {
+    const refresh = await getYoutubeRefreshToken(id);
+    for (const [state, pending] of pendingYoutubeOAuth) {
+      if (pending.userId === id) pendingYoutubeOAuth.delete(state);
+    }
+    const owned = neonSql
+      ? await neonSql.query('SELECT code FROM talk_rooms WHERE host_id=$1 AND closed_at IS NULL', [id])
+      : db.prepare('SELECT code FROM rooms WHERE host_id=? AND closed_at IS NULL').all(id);
+    for (const {code} of owned) await closeRoom(code);
+    for (const ws of wss.clients) if (ws.user?.id === id) {
+      await leaveRoom(ws, true);
+      ws.terminate();
+    }
+    for (const [code, room] of live) {
+      if (room.members.delete(id)) broadcast(code, { t: 'member_leave', id });
+    }
+    await eraseAccount(id);
+    let revoked = true;
+    if (refresh) {
+      revoked = await fetch('https://oauth2.googleapis.com/revoke', {
+        method: 'POST', body: new URLSearchParams({ token: refresh }), signal: AbortSignal.timeout(5000)
+      }).then(r => r.ok).catch(() => false);
+    }
+    res.json({ ok: true, revoked });
+  } catch { res.status(503).json({ error: 'Deletion could not be confirmed. Retry or contact support.' }); }
+});
 
 // Keep the Talk Room identity aligned with the editable in-app Google profile name.
 app.patch('/api/profile', auth, async (req, res) => {
@@ -691,11 +789,10 @@ async function startSession(user) {
 
 app.post('/api/auth/guest', async (req, res) => {
   const name = clean(req.body.name, 32) || 'Guest';
-  const deviceId = clean(req.body.deviceId, 64);
-  const id = deviceId ? 'd_' + crypto.createHash('sha256').update(deviceId).digest('hex').slice(0, 24) : 'g_' + crypto.randomBytes(8).toString('hex');
+  // Guest ownership comes from the random session credential, never a device identifier.
+  const id = 'g_' + crypto.randomBytes(16).toString('hex');
   try {
-    const current = await userById(id);
-    const user = await saveUser({ id, name, email: current?.email || null, google_sub: current?.google_sub || null, avatar: current?.avatar || null, created_at: current?.created_at || now() });
+    const user = await saveUser({ id, name, created_at: now() });
     res.json(await startSession(user));
   } catch (e) { console.error('guest auth failed:', e); res.status(503).json({ error: 'could not start guest session' }); }
 });
@@ -706,19 +803,56 @@ app.post('/api/auth/google', async (req, res) => {
     const accessToken = clean(req.body.accessToken, 4096);
     if (!accessToken) return res.status(400).json({ error: 'accessToken required' });
     const r = await fetch('https://openidconnect.googleapis.com/v1/userinfo', {
+      signal: AbortSignal.timeout(8000),
       headers: { Authorization: `Bearer ${accessToken}` },
     });
     if (!r.ok) return res.status(401).json({ error: 'google token rejected' });
     const info = await r.json();
+    const clients = [GOOGLE_CLIENT_ID, ...(process.env.GOOGLE_ANDROID_CLIENT_IDS || '').split(',')]
+      .map(x => x.trim()).filter(Boolean);
+    if (!clients.length) return res.status(503).json({ error: 'Google client IDs are not configured' });
+    const check = await fetch('https://oauth2.googleapis.com/tokeninfo', {
+      method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ access_token: accessToken }), signal: AbortSignal.timeout(8000)
+    });
+    const grant = await check.json();
+    if (!check.ok || !clients.includes(grant.aud) || !info.sub || grant.sub !== info.sub ||
+        !info.email || info.email_verified !== true || !(Number(grant.expires_in) > 0)) {
+      return res.status(401).json({ error: 'Verify the Android OAuth client ID and sign in again' });
+    }
     const name = clean(req.body.name || info.name || info.email, 32) || 'Streamer';
     let user = info.sub ? await userByGoogle(info.sub) : null;
+    const previous = req.headers.authorization?.startsWith('Bearer ')
+      ? await sessionUser(req.headers.authorization.slice(7)) : null;
+    if (previous?.google_sub && previous.google_sub !== info.sub) {
+      return res.status(409).json({ error: 'Sign out before switching Google profiles' });
+    }
+    if (previous && previous.id !== user?.id && await getYoutubeRefreshToken(previous.id)) {
+      return res.status(409).json({ error: 'Disconnect YouTube before switching profiles' });
+    }
+    if (!user && previous && !previous.google_sub) {
+      // Preserve the signed-in guest's rooms and messages on their first Google connection.
+      if (neonSql) {
+        await neonSql.query('UPDATE talk_users SET google_sub=$1 WHERE id=$2 AND google_sub IS NULL', [info.sub, previous.id]);
+      } else {
+        db.prepare('UPDATE users SET google_sub=? WHERE id=? AND google_sub IS NULL').run(info.sub, previous.id);
+      }
+      user = await userByGoogle(info.sub);
+      if (!user) return res.status(409).json({ error: 'Please retry sign-in' });
+    }
     if (!user) {
       const id = 'u_' + crypto.randomBytes(8).toString('hex');
       user = await saveUser({ id, name, email: info.email || null, google_sub: info.sub || null, avatar: info.picture || null, created_at: now() });
     } else {
       user = await saveUser({ ...user, name, email: info.email || user.email || null, avatar: info.picture || user.avatar || null });
     }
-    res.json(await startSession(user));
+    const signedIn = await startSession(user);
+    if (previous) {
+      const oldToken = req.headers.authorization.slice(7);
+      if (neonSql) await neonSql.query('DELETE FROM talk_sessions WHERE token=$1', [oldToken]);
+      else db.prepare('DELETE FROM sessions WHERE token=?').run(oldToken);
+    }
+    res.json(signedIn);
   } catch (e) {
     res.status(500).json({ error: 'google verification failed' });
   }
@@ -757,11 +891,12 @@ async function getYoutubeRefreshToken(userId) {
 
 // OAuth web-server flow: refresh tokens stay server-side and are encrypted at rest.
 app.post('/api/youtube/oauth/start', rateLimit(10, 10 * 60_000), auth, async (req, res) => {
+  if (!req.user.google_sub) return res.status(403).json({ error: 'Sign in with Google in Settings before connecting YouTube.' });
   if (!GOOGLE_CLIENT_ID || !GOOGLE_CLIENT_SECRET || !GOOGLE_REDIRECT_URI || !YOUTUBE_TOKEN_ENCRYPTION_KEY) {
     return res.status(503).json({ error: 'YouTube server OAuth is not configured' });
   }
   const state = crypto.randomBytes(32).toString('hex');
-  pendingYoutubeOAuth.set(state, { userId: req.user.id, expiresAt: now() + 10 * 60 * 1000 });
+  pendingYoutubeOAuth.set(state, { userId: req.user.id, session: req.headers.authorization.slice(7), expiresAt: now() + 10 * 60 * 1000 });
   const params = new URLSearchParams({ client_id: GOOGLE_CLIENT_ID, redirect_uri: GOOGLE_REDIRECT_URI,
     response_type: 'code', scope: 'https://www.googleapis.com/auth/youtube', access_type: 'offline',
     prompt: 'consent', include_granted_scopes: 'true', state });
@@ -781,6 +916,9 @@ app.get('/api/youtube/oauth/callback', async (req, res) => {
         redirect_uri: GOOGLE_REDIRECT_URI, grant_type: 'authorization_code' }) });
     const tokens = await response.json();
     if (!response.ok) throw new Error(tokens.error || 'Google code exchange failed');
+    if ((await sessionUser(pending.session))?.id !== pending.userId) {
+      return res.status(410).send('Session expired. Please sign in again.');
+    }
     if (tokens.refresh_token) await saveYoutubeRefreshToken(pending.userId, tokens.refresh_token);
     else if (!await getYoutubeRefreshToken(pending.userId)) throw new Error('Google did not return a refresh token; revoke app grant and reconnect');
     return res.redirect(`${GOOGLE_APP_REDIRECT_URI}?ok=1`);
@@ -1036,6 +1174,7 @@ wss.on('connection', async (ws, req) => {
   catch (e) { console.error('websocket auth lookup failed:', e); ws.close(1013, 'auth service unavailable'); return; }
   if (!user) { ws.close(4401, 'unauthorized'); return; }
   ws.user = user;
+  ws.authToken = token;
   ws.isAlive = true;
   ws.roomCode = null;
   ws.chatWindowStartedAt = 0;
