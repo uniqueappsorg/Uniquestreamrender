@@ -1,5 +1,5 @@
 *{box-sizing:border-box}
-body{margin:auto;padding:0 6%;max-width:1480px;background:radial-gradient(ellipse at 80% 22%,#122951,transparent 42%),#080e1b;color:#f4f8ff;font:16px/1.6 system-ui,sans-serif}
+body{margin:0;padding:0;background:radial-gradient(ellipse at 80% 22%,#122951,transparent 42%),#080e1b;color:#f4f8ff;font:16px/1.6 system-ui,sans-serif}
 header,footer,nav,.brand,.hero{display:flex;align-items:center}
 header,footer{justify-content:space-between;gap:18px;flex-wrap:wrap;padding:26px 0;border-bottom:1px solid #24334a}
 .brand{font-size:22px;font-weight:800;letter-spacing:-1px;gap:10px}
@@ -30,10 +30,11 @@ h2{font-size:clamp(30px,3.4vw,48px)}
 article{border:1px solid #273650;background:#101b2d;padding:28px;border-radius:20px}
 article p{font-size:16px;margin-bottom:0}
 h3,.copy h2{font-size:24px;letter-spacing:-.03em}
-.copy{max-width:760px;margin:72px auto 100px;overflow-wrap:anywhere}
+.copy{margin:72px 0 100px;overflow-wrap:anywhere}
 .copy h1{font-size:clamp(42px,5vw,68px)}
 .copy h2{margin:40px 0 10px}
-.copy p{max-width:none;margin:0;line-height:1.8}
+.copy p{max-width:85ch;margin:0;line-height:1.8}
 footer{border-top:1px solid #24334a;border-bottom:0;font-size:14px}
 footer span{margin-right:auto}
 @media(max-width:850px){.hero{display:block;padding:60px 0}.preview{width:100%;margin-top:52px}.grid{grid-template-columns:1fr}header{padding:18px 0}nav{font-size:14px}.copy{margin-top:40px}footer span{width:100%}}
+header,footer,.hero,#features,.copy{padding-inline:clamp(12px,1.6vw,28px)}.hero>div:first-child,.grid>*{min-width:0;overflow-wrap:anywhere}
