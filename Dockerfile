@@ -4,6 +4,7 @@ COPY package.json package-lock.json ./
 RUN apt-get update && apt-get install -y --no-install-recommends python3 make g++ \
  && npm ci --omit=dev && apt-get purge -y python3 make g++ && apt-get autoremove -y && rm -rf /var/lib/apt/lists/*
 COPY server.js ./
+COPY usage.js ./
 COPY admin ./admin
 COPY public ./public
 COPY website.js ./

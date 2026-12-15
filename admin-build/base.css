@@ -1,3 +1,11 @@
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
+@media print {
+  body:has(#usage) * { visibility:hidden; }
+  #usage, #usage * { visibility:visible!important;color:#111!important;background:white!important;overflow:visible!important;max-height:none!important; }
+  #usage { position:absolute;inset:0;width:100%; }
+  #usage table { white-space:normal; font-size:9px; }
+  #usage tr { break-inside:avoid; }
+  #usage thead { position:static; }
+}

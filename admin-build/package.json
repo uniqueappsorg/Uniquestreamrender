@@ -2,7 +2,7 @@
   "name": "uniquestream-admin",
   "private": true,
   "scripts": {
-    "build": "node bundle.cjs && tailwindcss -i ./base.css --content ../admin/app.jsx,../admin/index.html -o ../admin/styles.css --minify"
+    "build": "node bundle.cjs && tailwindcss -i ./base.css --content ../admin/app.jsx,../admin/Usage.jsx,../admin/index.html -o ../admin/styles.css --minify"
   },
   "dependencies": {
     "esbuild": "0.28.2",

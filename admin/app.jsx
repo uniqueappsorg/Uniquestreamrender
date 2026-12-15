@@ -1,3 +1,4 @@
+import Usage from "./Usage";
 import React from 'react';
 import { createRoot } from 'react-dom/client';
 
@@ -327,7 +328,7 @@ function AdminApp() {
           </div>
         </aside>
 
-        <main className="lg:col-span-9 space-y-5">
+        <main className="lg:col-span-9 min-w-0 space-y-5">
           {statusMsg && (
             <div className="p-3 rounded-xl bg-emerald-500/15 border border-emerald-500/40 text-xs text-emerald-300">
               {statusMsg}
@@ -344,7 +345,7 @@ function AdminApp() {
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
               <div className="glass-card rounded-2xl p-4 space-y-2 sm:col-span-2">
                 <div className="flex items-center justify-between text-xs">
-                  <span className="text-[#94A3B8]">Reserved polling & chat units ({state?.quota?.day})</span>
+                  <span className="text-[#94A3B8]">Reserved YouTube API units ({state?.quota?.day})</span>
                   <span className="font-mono font-semibold text-[#F8FAFC]">
                     {state?.quota?.used || 0} / {state?.quota?.budget} units ({quotaPct}%)
                   </span>
@@ -353,7 +354,7 @@ function AdminApp() {
                   {Math.max(0, state.quota.budget - state.quota.used)} remaining · Resets at midnight Pacific
                   {state.quota.resetsAt && ' · ' + new Date(state.quota.resetsAt).toLocaleString(undefined, {timeZoneName:'short'})}
                 </p>
-                <p className="text-xs text-slate-400">Shared app reservations only. Check Google Cloud for total project usage including broadcast setup, health checks and retries.</p>
+                <p className="text-xs text-slate-400">Reservations are estimates. Older clients reserve polling and chat only. Google Cloud is authoritative.</p>
                 <div className="w-full h-2.5 rounded-full bg-[#0B1220] border border-slate-400/15 overflow-hidden">
                   <div
                     className={`h-full transition-all ${quotaPct > 85 ? 'bg-red-500' : 'bg-[#2563EB]'}`}
@@ -370,6 +371,7 @@ function AdminApp() {
             </div>
           )}
 
+          {tab === "youtube" && state?.quota?.day && <Usage key={state.quota.day} today={state.quota.day} password={password} pct={quotaPct}/>}
           {/* YouTube Controls */}
           {(tab === 'overview' || tab === 'youtube') && (
             <section className="glass-card rounded-2xl p-4 sm:p-5 space-y-4">

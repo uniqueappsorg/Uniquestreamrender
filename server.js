@@ -332,12 +332,15 @@ async function reserveYoutubeQuota(kind, count) {
     chat_lookup: cfg.youtubeChatEnabled && 1,
     viewer_poll: cfg.youtubeViewerStatsEnabled && cfg.youtubeViewerPollUnits,
     subscriber_poll: cfg.youtubeSubscriberStatsEnabled && cfg.youtubeSubscriberPollUnits,
-  }[kind];
+  }[kind] ?? usage.costs[kind];
   if (!Number.isInteger(cost) || cost < 1) return false;
   // Keep the last fifth of the shared allowance for chat while chat is enabled.
   const stats = kind === 'viewer_poll' || kind === 'subscriber_poll';
-  const budget = stats && cfg.youtubeChatEnabled
-    ? Math.floor(cfg.youtubeChatQuotaBudget * 0.8) : cfg.youtubeChatQuotaBudget;
+  // Preserve end-of-broadcast status checks and transitions when close to the cap.
+  const essential = ['liveBroadcasts.transition','liveBroadcasts.list','liveStreams.list'].includes(kind);
+  const fraction = essential ? 1 : stats && cfg.youtubeChatEnabled ? 0.8 :
+    ['liveBroadcasts.insert','liveStreams.insert','thumbnails.set','videos.update'].includes(kind) ? 0.95 : 0.98;
+  const budget = Math.floor(cfg.youtubeChatQuotaBudget * fraction);
   if (cost > budget) return false;
   const day = pacificQuotaDay();
   if (neonSql) {
@@ -348,7 +351,7 @@ async function reserveYoutubeQuota(kind, count) {
        WHERE youtube_quota_usage.units + EXCLUDED.units <= $3 RETURNING units`,
       [day, cost, budget]
     );
-    return rows.length > 0;
+    return rows.length ? Number(rows[0].units) : false;
   }
   return db.transaction(() => {
     const row = q.quotaUsage.get(day);
@@ -356,7 +359,7 @@ async function reserveYoutubeQuota(kind, count) {
     if (used + cost > budget) return false;
     if (row) q.quotaUpdate.run(used + cost, day);
     else q.quotaInsert.run(day, cost);
-    return true;
+    return used+cost;
   })();
 }
 
@@ -498,15 +501,16 @@ app.get('/health/ready', async (_req, res) => {
 
 app.post('/api/youtube/quota/reserve', rateLimit(120, 60_000), auth, async (req, res) => {
   try {
-    const kind = clean(req.body?.kind, 24);
-    if (kind !== 'chat_poll' && kind !== 'chat_send' && kind !== 'viewer_poll' && kind !== 'subscriber_poll' && kind !== 'chat_lookup') {
+    const kind = clean(req.body?.kind, 48);
+    if (!Object.hasOwn(usage.costs,kind) && kind !== 'chat_poll' && kind !== 'chat_send' && kind !== 'viewer_poll' && kind !== 'subscriber_poll' && kind !== 'chat_lookup') {
       return res.status(400).json({ error: 'invalid quota operation' });
     }
     const count = kind === 'chat_send' ? (req.body.count ?? 1) : 1;
     if (!Number.isSafeInteger(count) || count < 1) return res.status(400).json({ error: 'invalid chunk count' });
-    const allowed = await reserveYoutubeQuota(kind, count);
+    const total = await reserveYoutubeQuota(kind, count);
     res.json({
-      allowed,
+      allowed: total!==false,
+      minChatMs: total>=runtimeConfig.youtubeChatQuotaBudget*0.90 ? 30000 : 0,
       day: pacificQuotaDay(),
       budgetUnits: runtimeConfig.youtubeChatQuotaBudget,
       config: runtimeConfig,
@@ -538,6 +542,8 @@ function adminAuth(req, res, next) {
   next();
 }
 
+const usage = require("./usage");
+const eraseUsage = usage.mount({app,db,pg:neonSql,ready:neonReady,auth,adminAuth,rateLimit,day:pacificQuotaDay});
 app.get('/api/admin/state', rateLimit(60, 60_000), adminAuth, async (_req, res) => {
   try {
     const snapshotTime = Date.now();
@@ -689,6 +695,7 @@ app.delete('/api/account', rateLimit(10, 60000), auth, async (req, res) => {
     for (const [code, room] of live) {
       if (room.members.delete(id)) broadcast(code, { t: 'member_leave', id });
     }
+    await eraseUsage(id);
     await eraseAccount(id);
     let revoked = true;
     if (refresh) {

@@ -41,6 +41,24 @@ test('admin controls, shared budget and open rooms', {timeout: 15000}, async t =
   };
   const {token} = await call('auth/guest', '', {});
   await call('admin/state', token, undefined, 401);
+  await call('admin/usage',token,undefined,401);
+  const at=Date.now();
+  const snapshot={sid:require('node:crypto').randomUUID(),seq:2,start:at-50000,at,liveMs:49000,state:'live',
+    counts:{incoming:8,empty:2},methods:{'liveChatMessages.list':[4,1,100,1,4,0,0,0,0,0,0,0,0,0,0]}};
+  await call('youtube/usage',token,{...snapshot,counts:{chatText:'private'}},400);
+  await call('youtube/usage',token,{...snapshot,methods:{'channels.list':[1]}},400);
+  await call('youtube/usage',token,snapshot);
+  await call('youtube/usage',token,snapshot);
+  await call('youtube/usage',token,{...snapshot,seq:1,counts:{incoming:1}});
+  const report=await call('admin/usage');
+  assert.equal(report.active,1);
+  assert.equal(report.units,20);
+  assert.equal(report.counts.incoming,8);
+  assert.equal(report.calls[0].p99UpperMs,50);
+  await call('admin/usage',password,{date:report.to,units:9865});
+  assert.equal((await call('admin/usage')).official[0].units,9865);
+  await call('youtube/usage',token,{...snapshot,seq:3,state:'ended'});
+  assert.equal((await call('admin/usage')).active,0);
   const {config} = await call('admin/config', password, {
     youtubeViewerPollIntervalMs: 25000, youtubeSubscriberPollIntervalMs: 15000,
     youtubeSubscriberStatsEnabled: false, youtubeChatQuotaBudget: 100, youtubeChatSendUnits: 100
@@ -114,6 +132,11 @@ test('admin controls, shared budget and open rooms', {timeout: 15000}, async t =
   assert.equal(await reserve('subscriber_poll'), false);
   assert.equal(await reserve('viewer_poll'), false);
   assert.equal(await reserve('chat_poll'), true);
+  assert.ok(await reserve('liveBroadcasts.insert'));
+  assert.equal(await reserve('liveChatBans.insert'),false);
+  db.prepare('UPDATE youtube_quota_usage SET units=98').run();
+  assert.equal(await reserve('chat_poll'),false);
+  assert.ok(await reserve('liveBroadcasts.transition'));
   const big = await call('admin/config', password, {youtubeChatQuotaBudget:5000000});
   assert.equal(big.config.youtubeChatQuotaBudget, 5000000);
   const other = await call('auth/guest', '', {});
@@ -130,6 +153,7 @@ test('admin controls, shared budget and open rooms', {timeout: 15000}, async t =
   insert.run('OLD',account.id,'Guest','Own message',Date.now());
   insert.run('OLD',other.user.id,'Other','Unrelated',Date.now());
   assert.equal((await remove(token,account.id)).status,200);
+  assert.equal((await call('admin/usage')).history.length,0);
   assert.equal(db.prepare('SELECT count(*) AS n FROM users WHERE id=?').get(account.id).n,0);
   assert.equal(db.prepare('SELECT count(*) AS n FROM sessions WHERE user_id=?').get(account.id).n,0);
   assert.equal(db.prepare('SELECT count(*) AS n FROM rooms WHERE host_id=?').get(account.id).n,0);

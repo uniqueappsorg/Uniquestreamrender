@@ -32,7 +32,7 @@ complete those requests. Never ask for a user password or a stream key.
 Updated clients try liveChatMessages.streamList. Set `YOUTUBE_STREAM_LIST=false`
 and restart the service for polling only. Test a private broadcast and compare usage
 in Cloud Console. The shared reservation budget defaults to 4,000 and supports up to
-10,000,000 units per Pacific day. The last 20% is reserved for chat while enabled.
+10,000,000 units per Pacific day. With chat enabled, video and subscriber polling stop at 80%.
 Changing this number does not grant Google quota. Keep the budget below the approved
 allocation to cover setup, retries and other API traffic.
 
@@ -87,8 +87,8 @@ smoke test using a temporary database.
   the APK against an older backend can stop subscriber updates or chat discovery.
   HTTP failures preserve previous counts. Server controls affect updated clients.
 - The dashboard shows a shared reservation budget. It counts planned requests, including
-  multiple chat chunks. It cannot measure the full Google Cloud project. Setup, channel
-  login, token retries, other clients and health checks can consume additional units.
+  multiple chat chunks. It cannot measure the full Google Cloud project. Updated clients also reserve setup, moderation and health checks. Older clients,
+  interrupted calls, network failures and retries can create differences.
   Keep headroom and compare with Google Cloud. A new database day begins at midnight
   America/Los_Angeles, including daylight saving changes. Prior days remain in storage.
 - Open rooms include empty and private rooms. Close marks the room closed, notifies and
@@ -107,3 +107,33 @@ smoke test using a temporary database.
    the next stream. Disable both and verify the app prompts for a destination.
 4. Change subscriber and video intervals separately in admin. Disable chat and verify
    stats continue. Confirm rounded channel counts and the three icon badges on a small screen.
+
+## YouTube usage reports
+
+Deploy the server before installing the new Android release. Existing admin credentials
+remain unchanged. The first authenticated report request creates yt_usage and
+yt_official using the existing database. Use Neon for persistent storage on Render.
+No Google Cloud credentials are required. In /admin select YouTube and choose a
+Pacific date range. Enter the Google Cloud daily total for the last selected date.
+Recording a new observation replaces that day's previous value. Align the timestamps
+before comparing. Export CSV or use Print / PDF to keep evidence.
+
+Reported usage is client telemetry, not a billing ledger. Login, setup and history
+requests outside a live broadcast appear in setup rows. App sessions use random IDs
+and are linked internally to the authenticated account. One account using two
+channels counts as one creator. A process restart can start a new session. An
+interrupted session becomes stale after 150 seconds. The last report before a crash
+can miss activity. Retention is 30 Pacific days for session reports. Monthly exports
+should be made before expiry. Technical metrics are separate from chat contents.
+
+Budget controls use reservations. At 90% updated clients increase the chat floor to
+30 seconds. At 95% new broadcast/stream inserts, thumbnails and video edits stop.
+At 98% only broadcast/stream status and transitions remain. These are local limits,
+not a guarantee of Google availability. During server outages non-chat API operations
+can proceed unreserved. Live chat and moderation require reservations.
+
+For a private test, use two authorized accounts on a private test broadcast. Verify
+incoming, sender echo, one reply and an idle interval. Compare against the method
+table. Test long-press moderation only on a consenting test user. Check revoke,
+reconnect and end-of-stream behaviour. Review the export against the Google quota
+window. Never include OAuth credentials or stream keys in an audit.
