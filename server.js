@@ -502,6 +502,10 @@ app.get('/health/ready', async (_req, res) => {
 app.post('/api/youtube/quota/reserve', rateLimit(120, 60_000), auth, async (req, res) => {
   try {
     const kind = clean(req.body?.kind, 48);
+    // Older clients must stop here, before dispatching an action to YouTube.
+    if (kind.startsWith('liveChat') && !Object.hasOwn(usage.costs, kind)) {
+      return res.json({allowed:false, reason:'unsupported_operation'});
+    }
     if (!Object.hasOwn(usage.costs,kind) && kind !== 'chat_poll' && kind !== 'chat_send' && kind !== 'viewer_poll' && kind !== 'subscriber_poll' && kind !== 'chat_lookup') {
       return res.status(400).json({ error: 'invalid quota operation' });
     }

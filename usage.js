@@ -5,7 +5,12 @@ const costs = {
   'liveBroadcasts.insert':1,'liveBroadcasts.list':1,'liveBroadcasts.bind':1,
   'liveBroadcasts.transition':1,'liveBroadcasts.update':1,'liveBroadcasts.delete':1,
   'liveStreams.list':1,'liveStreams.insert':1,'liveStreams.update':1,'liveStreams.delete':1,
-  'liveChatMessages.list':5,'liveChatMessages.streamList':5,'liveChatMessages.insert':20,
+  'liveChatMessages.list':5,'liveChatMessages.streamList':5,'liveChatMessages.insert':20
+};
+// Read-only pricing for historical reports and pending snapshots from pre-removal builds.
+// This table cannot grant a quota reservation.
+const reportCosts = {
+  ...costs,
   'liveChatMessages.delete':20,'liveChatBans.insert':200,'liveChatBans.delete':200,
   'liveChatModerators.list':50,'liveChatModerators.insert':200,'liveChatModerators.delete':200
 };
@@ -21,7 +26,7 @@ function valid(p, now) {
   for(const obj of [p.methods,p.counts]) if(!obj || typeof obj!=='object'||Array.isArray(obj)) return false;
   for(const [key,v] of Object.entries(p.counts)) if(!counters.has(key)||!integer(v,1e12))return false;
   for(const [key,v] of Object.entries(p.methods)){
-    if(!Object.hasOwn(costs,key)||!Array.isArray(v)||v.length!==4+limits.length||
+    if(!Object.hasOwn(reportCosts,key)||!Array.isArray(v)||v.length!==4+limits.length||
         !v.every(x=>integer(x,1e12))||v[0]>1e6||v[1]>v[0]||v[3]>v[0]||
         v.slice(4).reduce((a,b)=>a+b,0)!==v[0])return false;
   }
@@ -43,7 +48,7 @@ function summary(rows,now){
     for(const [k,v] of Object.entries(p.counts)) counts[k]=(counts[k]||0)+v;
     let spent=0;
     for(const [k,v] of Object.entries(p.methods)){
-      spent+=costs[k]*v[0];
+      spent+=reportCosts[k]*v[0];
       const a=methods[k] ||= Array(v.length).fill(0);
       v.forEach((x,i)=>a[i]+=x);
     }
@@ -61,7 +66,7 @@ function summary(rows,now){
     let sum=0;
     const i=v.slice(4).findIndex(x=>(sum+=x)>=v[0]*.99);
     return {method,requests:v[0],errors:v[1],retry:v[3],avgMs:Math.round(v[2]/Math.max(1,v[0])),
-      p99UpperMs:Number.isFinite(limits[i])?limits[i]:'>120000',units:v[0]*costs[method]};
+      p99UpperMs:Number.isFinite(limits[i])?limits[i]:'>120000',units:v[0]*reportCosts[method]};
   }).sort((a,b)=>b.units-a.units);
   return {users:users.size,active:active.size,live,sessions:sessions.size,peak,liveMs,units,counts,calls,history,daily};
 }

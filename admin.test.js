@@ -133,12 +133,25 @@ test('admin controls, shared budget and open rooms', {timeout: 15000}, async t =
   assert.equal(await reserve('viewer_poll'), false);
   assert.equal(await reserve('chat_poll'), true);
   assert.ok(await reserve('liveBroadcasts.insert'));
-  assert.equal(await reserve('liveChatBans.insert'),false);
+
   db.prepare('UPDATE youtube_quota_usage SET units=98').run();
   assert.equal(await reserve('chat_poll'),false);
   assert.ok(await reserve('liveBroadcasts.transition'));
   const big = await call('admin/config', password, {youtubeChatQuotaBudget:5000000});
   assert.equal(big.config.youtubeChatQuotaBudget, 5000000);
+  const before=(await call('admin/state')).quota.used;
+  for(const kind of ['liveChatMessages.delete','liveChatBans.insert','liveChatBans.delete',
+    'liveChatModerators.insert','liveChatModerators.delete','liveChatModerators.list']){
+    const blocked=await call('youtube/quota/reserve',token,{kind});
+    assert.equal(blocked.allowed,false);
+    assert.equal(blocked.reason,'unsupported_operation');
+  }
+  assert.equal((await call('admin/state')).quota.used,before);
+  assert.equal(await reserve('chat_send'),true);
+  assert.equal(await reserve('chat_poll'),true);
+  const oldReport={...snapshot,seq:4,state:'ended',methods:{'liveChatMessages.delete':[3,0,120,0,3,0,0,0,0,0,0,0,0,0,0]}};
+  await call('youtube/usage',token,oldReport);
+  assert.equal((await call('admin/usage')).units,60);
   const other = await call('auth/guest', '', {});
   const account = await call('account', token);
   const remove = (key, id) => fetch(origin + '/api/account', {

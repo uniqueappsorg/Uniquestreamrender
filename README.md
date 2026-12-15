@@ -87,7 +87,7 @@ smoke test using a temporary database.
   the APK against an older backend can stop subscriber updates or chat discovery.
   HTTP failures preserve previous counts. Server controls affect updated clients.
 - The dashboard shows a shared reservation budget. It counts planned requests, including
-  multiple chat chunks. It cannot measure the full Google Cloud project. Updated clients also reserve setup, moderation and health checks. Older clients,
+  multiple chat chunks. It cannot measure the full Google Cloud project. Updated clients also reserve setup and health checks. Older clients,
   interrupted calls, network failures and retries can create differences.
   Keep headroom and compare with Google Cloud. A new database day begins at midnight
   America/Los_Angeles, including daylight saving changes. Prior days remain in storage.
@@ -130,10 +130,10 @@ Budget controls use reservations. At 90% updated clients increase the chat floor
 30 seconds. At 95% new broadcast/stream inserts, thumbnails and video edits stop.
 At 98% only broadcast/stream status and transitions remain. These are local limits,
 not a guarantee of Google availability. During server outages non-chat API operations
-can proceed unreserved. Live chat and moderation require reservations.
+can proceed unreserved. Live chat reads and sends require reservations. Historical reports retain previous costs.
 
 For a private test, use two authorized accounts on a private test broadcast. Verify
 incoming, sender echo, one reply and an idle interval. Compare against the method
-table. Test long-press moderation only on a consenting test user. Check revoke,
+table. Verify that long-pressing a YouTube message opens no action menu. Check revoke,
 reconnect and end-of-stream behaviour. Review the export against the Google quota
 window. Never include OAuth credentials or stream keys in an audit.
