@@ -324,7 +324,8 @@ function nextPacificMidnight(ms = Date.now()) {
   }
   return hi;
 }
-async function reserveYoutubeQuota(kind, count) {
+const reserveBatch = require('./fairQuota').createReservations(commitQuota, getYoutubeQuotaUsed);
+async function reserveYoutubeQuota(kind, count, actor) {
   const cfg = runtimeConfig;
   const cost = {
     chat_send: cfg.youtubeChatSendUnits * count,
@@ -342,7 +343,10 @@ async function reserveYoutubeQuota(kind, count) {
     ['liveBroadcasts.insert','liveStreams.insert','thumbnails.set','videos.update'].includes(kind) ? 0.95 : 0.98;
   const budget = Math.floor(cfg.youtubeChatQuotaBudget * fraction);
   if (cost > budget) return false;
-  const day = pacificQuotaDay();
+  return reserveBatch(actor, pacificQuotaDay(), cost, budget, essential);
+}
+
+async function commitQuota(day, cost, budget) {
   if (neonSql) {
     await neonReady;
     const rows = await neonSql.query(
@@ -466,14 +470,16 @@ app.set('trust proxy', 1);
 // of third-party image hosting. Bound it tightly to avoid turning this into an upload API.
 app.use(express.json({ limit: '128kb' }));
 const httpRateBuckets = new Map();
-function rateLimit(max, windowMs) {
+function rateLimit(max, windowMs, byAccount=false) {
   return (req, res, next) => {
-    const key = `${req.ip || req.socket.remoteAddress}:${req.baseUrl}${req.path}`;
+    const key = `${byAccount ? 'actor/'+req.user.id : req.ip || req.socket.remoteAddress}:${req.baseUrl}${req.path}`;
     const time = now();
     let bucket = httpRateBuckets.get(key);
     if (!bucket || time >= bucket.until) bucket = { count: 0, until: time + windowMs };
     bucket.count++;
     httpRateBuckets.set(key, bucket);
+    if (bucket.count > max && req.path === '/api/youtube/quota/reserve')
+      return res.json({allowed:false, reason:'rate_limit'});
     if (bucket.count > max) return res.status(429).json({ error: 'too many requests; try again shortly' });
     next();
   };
@@ -499,7 +505,7 @@ app.get('/health/ready', async (_req, res) => {
   }
 });
 
-app.post('/api/youtube/quota/reserve', rateLimit(120, 60_000), auth, async (req, res) => {
+app.post('/api/youtube/quota/reserve', rateLimit(12000, 60_000), auth, rateLimit(120, 60_000, true), async (req, res) => {
   try {
     const kind = clean(req.body?.kind, 48);
     // Older clients must stop here, before dispatching an action to YouTube.
@@ -511,7 +517,7 @@ app.post('/api/youtube/quota/reserve', rateLimit(120, 60_000), auth, async (req,
     }
     const count = kind === 'chat_send' ? (req.body.count ?? 1) : 1;
     if (!Number.isSafeInteger(count) || count < 1) return res.status(400).json({ error: 'invalid chunk count' });
-    const total = await reserveYoutubeQuota(kind, count);
+    const total = await reserveYoutubeQuota(kind, count, req.user.id);
     res.json({
       allowed: total!==false,
       minChatMs: total>=runtimeConfig.youtubeChatQuotaBudget*0.90 ? 30000 : 0,

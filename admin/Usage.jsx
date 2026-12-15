@@ -50,6 +50,8 @@ export default function Usage({password,today,pct}){
     ['Avg minutes',r.sessions?(hours*60/r.sessions).toFixed(1):null],['Unreserved',c.unreserved||0],
     ['StreamList seconds',Math.round((c.streamMs||0)/1000)],['Empty batch %',c.pages?Math.round((c.empty||0)*100/c.pages):null],['Active creators',r.active],['Unique creators',r.users],['Live sessions',r.sessions],
     ['Peak streams · est.',r.peak],['Stream hours',hours.toFixed(2)],['Est. units',r.units],['Units / hour',rate],
+    ['Visible on device',c.displayed],['Queue skips',c.uiSkipped],['Priority visible',c.priorityShown],['UI batches',c.uiBatches],
+    ['Recent msgs/s (active)',c.last60==null?null:+(c.last60/60).toFixed(2)],['Peak msgs/s (one session)',c.peakMps],
     ['Incoming',c.incoming||0],['Sent to YouTube',c.outgoing||0],['Send taps',c.sendTap||0],['Failed sends',c.sendFailed||0],
     ['History messages',c.history||0],['Empty batches',c.empty||0],['Chat batches',c.pages||0],['Duplicates',c.duplicates||0],
     ['Self echoes',c.echoes||0],['Super Chats',c.superChat||0],['Membership events',c.membership||0],
@@ -60,8 +62,8 @@ export default function Usage({password,today,pct}){
   ]:[];
   const methods=[['API method','Requests','Errors','Retries','Avg ms','P99 ≤ ms','Est. units'],
     ...(r?.calls||[]).map(v=>[v.method,v.requests,v.errors,v.retry,v.avgMs,v.p99UpperMs,v.units])];
-  const sessions=[['Pacific day','Session','State','Last report UTC','Minutes','Received','Sent','Est. units','Reconnects','Resolution','Avg FPS','Avg kbps','Drops'],
-    ...(r?.history||[]).slice().sort((a,b)=>b.at-a.at).map(v=>[v.day,v.id,v.state,new Date(v.at).toISOString(),(v.liveMs/60000).toFixed(1),v.incoming,v.outgoing,v.units,v.reconnect,v.resolution,v.fps,v.kbps,v.dropped])];
+  const sessions=[['Pacific day','Session','State','Last report UTC','Minutes','Received','Visible','Queue skips','Peak msgs/s','Sent','Est. units','Reconnects','Resolution','Avg FPS','Avg kbps','Drops'],
+    ...(r?.history||[]).slice().sort((a,b)=>b.at-a.at).map(v=>[v.day,v.id,v.state,new Date(v.at).toISOString(),(v.liveMs/60000).toFixed(1),v.incoming,v.displayed,v.skipped,v.peakMps,v.outgoing,v.units,v.reconnect,v.resolution,v.fps,v.kbps,v.dropped])];
   const days=[['Pacific day','Reserved','App estimate','Google · manual','Google − reserved','Recorded UTC']];
   if(r) for(let d=r.to;d>=r.from;d=offset(d,-1)){
     const o=r.official.find(x=>x.day===d),v=r.reserved.find(x=>x.day===d)?.units;
@@ -107,6 +109,7 @@ export default function Usage({password,today,pct}){
         <div className="flex-1 bg-slate-800 rounded h-2"><div className="bg-blue-500 h-2 rounded" style={{width:(100*x.units/Math.max(1,r.units))+'%'}}/></div><span>{fmt(x.units)}</span></div>)}
       <Table rows={methods}/>
       <h3 className="font-semibold">Sessions · daily snapshots</h3>
+      <p className="text-xs text-slate-300">Recent rate sums 60-second device windows reported within 90 seconds. Peaks include delivery bursts. Visible counts first draw across surfaces. Off-screen rows may never appear. Older clients lack these counters.</p>
       <Table rows={sessions}/>
       <p className="text-xs text-slate-300">Setup includes calls outside active broadcasts. Incoming excludes initial history, duplicates and sender echoes. Sent counts API messages, including split replies. P99 is a histogram upper bound.</p>
     </>}

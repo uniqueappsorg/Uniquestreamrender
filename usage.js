@@ -14,7 +14,7 @@ const reportCosts = {
   'liveChatMessages.delete':20,'liveChatBans.insert':200,'liveChatBans.delete':200,
   'liveChatModerators.list':50,'liveChatModerators.insert':200,'liveChatModerators.delete':200
 };
-const counters = new Set('incoming history outgoing sendFailed sendTap duplicates echoes empty pages superChat membership delayMs delayed fallbackShort fallbackHttp fallbackNetwork reconnect limited quotaError networkError unreserved streamMs width height samples dropped kbpsSum fpsSum'.split(' '));
+const counters = new Set('displayed uiSkipped priorityShown uiBatches peakMps last60 incoming history outgoing sendFailed sendTap duplicates echoes empty pages superChat membership delayMs delayed fallbackShort fallbackHttp fallbackNetwork reconnect limited quotaError networkError unreserved streamMs width height samples dropped kbpsSum fpsSum'.split(' '));
 const limits = [50,100,250,500,1000,2000,5000,10000,30000,120000,Infinity];
 const states = new Set(['setup','connecting','live','reconnecting','ended','failed']);
 const integer = (n,max) => Number.isSafeInteger(n) && n>=0 && n<=max;
@@ -45,7 +45,10 @@ function summary(rows,now){
     if(streaming){ active.add(row.actor); live++; }
     liveMs+=p.liveMs;
     if(p.liveMs) events.push([p.at-p.liveMs,1],[p.at,-1]);
-    for(const [k,v] of Object.entries(p.counts)) counts[k]=(counts[k]||0)+v;
+    for(const [k,v] of Object.entries(p.counts)) {
+      if(k==='last60' && (!streaming || now-p.at>90000)) continue;
+      counts[k]=k==='peakMps'?Math.max(counts[k]||0,v):(counts[k]||0)+v;
+    }
     let spent=0;
     for(const [k,v] of Object.entries(p.methods)){
       spent+=reportCosts[k]*v[0];
@@ -58,6 +61,7 @@ function summary(rows,now){
       at:p.at,liveMs:p.liveMs,reconnect:p.counts.reconnect||0,resolution:p.counts.width?p.counts.width+'×'+p.counts.height:null,
       fps:p.counts.samples?Math.round(p.counts.fpsSum/p.counts.samples):null,
       kbps:p.counts.samples?Math.round(p.counts.kbpsSum/p.counts.samples):null,dropped:p.counts.dropped??null,
+      displayed:p.counts.displayed,skipped:p.counts.uiSkipped,peakMps:p.counts.peakMps,
       incoming:p.counts.incoming||0,outgoing:p.counts.outgoing||0,units:spent});
   }
   let peak=0,n=0;
@@ -92,7 +96,7 @@ function mount({app,db,pg,ready,auth,adminAuth,rateLimit,day}){
     try { await ensure(); await fn(req,res); }
     catch { res.status(503).json({error:'Usage reporting unavailable'}); }
   };
-  app.post('/api/youtube/usage',rateLimit(180,60000),auth,handle(async(req,res)=>{
+  app.post('/api/youtube/usage',rateLimit(4000,60000),auth,rateLimit(180,60000,true),handle(async(req,res)=>{
     const p=req.body;
     if(!valid(p,Date.now()) || JSON.stringify(p).length>12000) return res.status(400).json({error:'Invalid counters'});
     const {sid,seq,start,at,liveMs,state,methods,counts}=p;

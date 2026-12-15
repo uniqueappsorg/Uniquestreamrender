@@ -44,7 +44,7 @@ test('admin controls, shared budget and open rooms', {timeout: 15000}, async t =
   await call('admin/usage',token,undefined,401);
   const at=Date.now();
   const snapshot={sid:require('node:crypto').randomUUID(),seq:2,start:at-50000,at,liveMs:49000,state:'live',
-    counts:{incoming:8,empty:2},methods:{'liveChatMessages.list':[4,1,100,1,4,0,0,0,0,0,0,0,0,0,0]}};
+    counts:{incoming:8,empty:2,peakMps:6,last60:8,displayed:4,uiBatches:2,priorityShown:1,uiSkipped:3},methods:{'liveChatMessages.list':[4,1,100,1,4,0,0,0,0,0,0,0,0,0,0]}};
   await call('youtube/usage',token,{...snapshot,counts:{chatText:'private'}},400);
   await call('youtube/usage',token,{...snapshot,methods:{'channels.list':[1]}},400);
   await call('youtube/usage',token,snapshot);
@@ -54,6 +54,7 @@ test('admin controls, shared budget and open rooms', {timeout: 15000}, async t =
   assert.equal(report.active,1);
   assert.equal(report.units,20);
   assert.equal(report.counts.incoming,8);
+  assert.equal(report.counts.last60,8); assert.equal(report.history[0].displayed,4); assert.equal(report.counts.peakMps,6);
   assert.equal(report.calls[0].p99UpperMs,50);
   await call('admin/usage',password,{date:report.to,units:9865});
   assert.equal((await call('admin/usage')).official[0].units,9865);
