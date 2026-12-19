@@ -14,36 +14,36 @@ function Table({rows}){
 }
 const button='rounded-lg bg-slate-800 px-3 py-2 text-xs border border-slate-600 hover:border-blue-400';
 const field='bg-slate-900 border border-slate-600 text-sm rounded-lg px-2 py-1.5 text-white';
-export default function Usage({password,today,pct}){
+export default function Usage({api,paused,today,pct}){
   const [from,setFrom]=useState(today),[to,setTo]=useState(today);
   const [r,setReport]=useState(null),[msg,setMsg]=useState(''),[refresh,setRefresh]=useState(0);
   const [official,setOfficial]=useState('');
-  const headers={Authorization:'Bearer '+password,'Content-Type':'application/json'};
+  const headers={'Content-Type':'application/json'};
   useEffect(()=>{
     let alive=true;
     setReport(null);
     async function load(){
       try{
         if(!from||!to||from>to) throw Error();
-        const res=await fetch('/api/admin/usage?from='+from+'&to='+to,{headers});
+        const res=await api('/api/admin/usage?from='+from+'&to='+to,{headers});
         if(!res.ok) throw Error();
         const data=await res.json();
         if(alive){setReport(data);setMsg('');}
       }catch{if(alive)setMsg('Report unavailable. Check the date range and server connection.');}
     }
     load();
-    const timer=setInterval(load,60000);
+    const timer=paused?null:setInterval(()=>{if(!document.hidden)load()},60000);
     return ()=>{alive=false;clearInterval(timer);};
-  },[from,to,password,refresh]);
+  },[from,to,api,paused,refresh]);
   async function save(){
     try{
-      const res=await fetch('/api/admin/usage',{method:'POST',headers,body:JSON.stringify({date:to,units:Number(official)})});
+      const res=await api('/api/admin/usage',{method:'POST',headers,body:JSON.stringify({date:to,units:Number(official)})});
       if(!res.ok)throw Error();
       setOfficial('');setRefresh(x=>x+1);
     }catch{setMsg('Could not record Google usage.');}
   }
   const c=r?.counts||{},hours=(r?.liveMs||0)/3600000;
-  const rate=hours?Math.round(r.units/hours):null;
+  const rate=hours>=1?Math.round(r.units/hours):null;
   const cards=r?[
     ['Live now in range',r.live],['Completed',r.history.filter(x=>x.state==='ended').length],
     ['Failed',r.history.filter(x=>x.state==='failed').length],['Reconnecting',r.history.filter(x=>x.state==='reconnecting').length],
@@ -71,7 +71,7 @@ export default function Usage({password,today,pct}){
   }
   function download(){
     const rows=[['UniqueStream','From',from,'To',to],...cards,[],...days,[],...methods,[],...sessions];
-    const csv=rows.map(row=>row.map(v=>'"'+String(v??'').replaceAll('"','""')+'"').join(',')).join('\r\n');
+    const csv=rows.map(row=>row.map(v=>'"'+(typeof v==='string'&&/^\s*[=+@-]/.test(v)?"'"+v:String(v??'')).replaceAll('"','""')+'"').join(',')).join('\r\n');
     const a=document.createElement('a');
     a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv'}));a.download='UniqueStream-'+from+'-'+to+'.csv';
     a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);
@@ -97,6 +97,7 @@ export default function Usage({password,today,pct}){
       {days.slice(1).some(x=>x[4]!=null && Math.abs(x[4])>Math.max(50,x[3]*0.03))&&<p className="text-amber-300">Google and reservation totals differ. Compare the same time window and check older clients.</p>}
       {c.empty>c.pages*0.8&&<p className="text-amber-300">Over 80% of chat batches are empty. Check polling intervals.</p>}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">{cards.map(([k,v])=><div key={k} className="rounded-xl bg-slate-800 p-3"><div className="text-xs text-slate-300">{k}</div><b className="text-lg tabular-nums">{fmt(v)}</b></div>)}</div>
+      {hours<1&&<p className="text-amber-300">Hourly rate and forecast need at least one recorded stream hour.</p>}
       <h3 className="font-semibold">Daily reconciliation</h3>
       <Table rows={days}/>
       <div className="flex gap-2 flex-wrap items-center print:hidden">

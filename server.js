@@ -537,18 +537,41 @@ app.get('/api/config', (_req, res) => {
   res.json({ config: runtimeConfig, updatedAt: runtimeConfigUpdatedAt });
 });
 
-function adminAuth(req, res, next) {
-  res.set('Cache-Control', 'no-store');
-  if (!ADMIN_PASSWORD) {
-    return res.status(503).json({ error: 'ADMIN_PASSWORD is not configured on the server' });
-  }
-  const h = req.headers.authorization || '';
-  const token = h.startsWith('Bearer ') ? h.slice(7) : '';
-  const a = Buffer.from(token, 'utf8');
-  const b = Buffer.from(ADMIN_PASSWORD, 'utf8');
-  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
-    return res.status(401).json({ error: 'invalid admin password' });
-  }
+// One Render instance. Sessions intentionally end on process restart.
+const adminSessions = new Map();
+const sessionLife = 15 * 60 * 1000;
+function sessionId(req) {
+  return /(?:^|;\s*)us_admin=([a-f0-9]{64})(?:;|$)/.exec(req.headers.cookie || '')?.[1];
+}
+function cookieOptions(req) {
+  return { path:'/api/admin', httpOnly:true, sameSite:'strict',
+    secure:req.secure || !['localhost','127.0.0.1','::1','[::1]'].includes(req.hostname) };
+}
+app.use('/api/admin', (req,res,next) => {
+  if (req.get('X-US-Admin') !== '1' || (req.get('Sec-Fetch-Site') && req.get('Sec-Fetch-Site') !== 'same-origin'))
+    return res.status(403).json({error:'Use the admin console.'});
+  next();
+});
+app.post('/api/admin/session', rateLimit(8,60000), (req,res) => {
+  if (!ADMIN_PASSWORD) return res.status(503).json({error:'Admin access is not configured.'});
+  const digest = value => crypto.createHash('sha256').update(value).digest();
+  if (typeof req.body?.password !== 'string' ||
+      !crypto.timingSafeEqual(digest(req.body.password), digest(ADMIN_PASSWORD)))
+    return res.status(401).json({error:'Incorrect password.'});
+  adminSessions.delete(sessionId(req));
+  const id = crypto.randomBytes(32).toString('hex');
+  adminSessions.set(id,Date.now()+sessionLife);
+  setTimeout(()=>adminSessions.delete(id),sessionLife).unref();
+  res.cookie('us_admin',id,{...cookieOptions(req),maxAge:sessionLife}).sendStatus(204);
+});
+app.delete('/api/admin/session', (req,res) => {
+  adminSessions.delete(sessionId(req));
+  res.clearCookie('us_admin',cookieOptions(req)).sendStatus(204);
+});
+function adminAuth(req,res,next) {
+  const remaining=(adminSessions.get(sessionId(req)) || 0)-Date.now();
+  if (remaining<=0) return res.status(401).json({error:'Sign in to continue.'});
+  res.set('X-Session-Remaining',String(remaining));
   next();
 }
 
@@ -610,17 +633,19 @@ app.post('/api/admin/rooms/:code/close', rateLimit(30, 60_000), adminAuth, async
   }
 });
 
-require('./website')(app);
+
 app.use('/admin', (_req, res, next) => {
   res.set({
     'Cache-Control': 'no-store',
     'Content-Security-Policy': "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'",
     'X-Content-Type-Options': 'nosniff',
-    'Referrer-Policy': 'no-referrer'
+    'X-Robots-Tag': 'noindex, nofollow', 'Referrer-Policy': 'no-referrer'
   });
   next();
 });
-app.use('/admin', express.static(path.join(__dirname, 'admin'), {redirect: false}));
+for (const file of ['app.js','styles.css','mark.svg']) {
+  app.get('/admin/'+file, (_req,res)=>res.sendFile(path.join(__dirname,'admin',file)));
+}
 app.get('/admin', (_req, res) => res.sendFile(path.join(__dirname, 'admin', 'index.html')));
 
 async function auth(req, res, next) {

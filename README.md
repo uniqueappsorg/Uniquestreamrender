@@ -1,4 +1,4 @@
-# UniqueStream website and Talk server
+# UniqueStream admin and Talk server
 
 Node 22, Express, SQLite (better-sqlite3), Neon Postgres, WebSocket, and LiveKit token service.
 
@@ -6,10 +6,13 @@ Node 22, Express, SQLite (better-sqlite3), Neon Postgres, WebSocket, and LiveKit
 npm install
 node server.js
 ```
-## Website and account release
+## Admin access
 
-The public home is at `/`. Routes include `/about`, `/help`, `/contact`, `/support`,
-`/privacy`, `/terms`, `/licenses` and `/delete-account`. The admin console is at `/admin`.
+Open /admin over HTTPS. Public pages live at https://uniquestreamlive.web.app/.
+Use /health for Render health checks. The root path returns 404.
+Admin API calls require the console session cookie and X-US-Admin header.
+Password bearer authentication is retired. Sessions expire 15 minutes after sign-in
+or on server restart. Run a single instance unless a shared session store is added.
 The repository includes compiled admin assets. To rebuild after changing admin/app.jsx,
 run `cd admin-build && npm ci && npm run build` on Node 22 and include both output files
 from admin/ in the deployment. No browser-side CDN build is needed.
@@ -20,8 +23,7 @@ Keep the web client in `GOOGLE_CLIENT_ID`. Verify the registered signing fingerp
 authorized domain, exact HTTPS callback and consent screen in Google Cloud. Test profile
 sign-in first, then connect YouTube. Guest sessions can use Talk Rooms. A legacy guest
 with a linked YouTube channel must disconnect it before changing to a Google profile.
-Expired sessions require a new sign-in. Recheck the domain and support email in website.js
-and review privacy and retention statements against your hosting configuration.
+Expired sessions require a new sign-in.
 
 `GET /api/account` returns the current identity. `DELETE /api/session` signs out the
 current session. `DELETE /api/account` requires a signed-in session, matching accountId

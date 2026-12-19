@@ -16,6 +16,8 @@ test('admin controls, shared budget and open rooms', {timeout: 15000}, async t =
   const port = 20000 + Math.floor(Math.random() * 20000);
   const google = path.join(cwd, 'fake-google.cjs');
   fs.writeFileSync(google, `
+    const realNow=Date.now;
+    Date.now=()=>realNow()+(require('fs').existsSync('advance')?900001:0);
     global.fetch = async (url, options) => {
       if (url === 'https://openidconnect.googleapis.com/v1/userinfo')
         return Response.json({sub:'google-1', email:'creator@example.org', email_verified:true});
@@ -29,10 +31,26 @@ test('admin controls, shared budget and open rooms', {timeout: 15000}, async t =
   });
   t.after(() => { server.kill(); fs.rmSync(cwd, {recursive:true, force:true}); });
   await once(server.stdout, 'data');
+  const origin = 'http://127.0.0.1:' + port;
+  const endpoint=origin+'/api/admin/session';
+  const headers={'Content-Type':'application/json','X-US-Admin':'1','X-Forwarded-Proto':'https'};
+  const login=secret=>fetch(endpoint,{method:'POST',headers,body:JSON.stringify({password:secret})});
+  assert.equal((await login('invalid')).status,401);
+  const result=await login(password);
+  assert.equal(result.status,204);
+  const cookie=result.headers.get('set-cookie');
+  for(const attr of ['Max-Age=900','HttpOnly','Secure','SameSite=Strict','Path=/api/admin']) assert.ok(cookie.includes(attr));
+  const signed={...headers,Cookie:cookie.split(';')[0]};
+  const refresh=()=>fetch(origin+'/api/admin/state',{headers:signed});
+  const first=Number((await refresh()).headers.get('x-session-remaining'));
+  assert.ok(first>0 && first<=900000);
+  assert.ok(Number((await refresh()).headers.get('x-session-remaining'))<=first);
+  assert.equal((await fetch(endpoint,{method:'DELETE',headers:{Cookie:signed.Cookie}})).status,403);
+  assert.equal((await fetch(origin+'/api/admin/state',{headers:{...headers,Authorization:'Bearer '+password}})).status,401);
   const call = async (route, token = password, data, expected = 200) => {
     const res = await fetch(`http://127.0.0.1:${port}/api/${route}`, {
       method: !data ? 'GET' : route === 'admin/config' ? 'PUT' : 'POST',
-      headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+      headers: token===password?signed:{ ...headers,Authorization:'Bearer '+token },
       body: JSON.stringify(data)
     });
     const json = await res.json();
@@ -97,35 +115,19 @@ test('admin controls, shared budget and open rooms', {timeout: 15000}, async t =
   assert.equal((await call('admin/state')).rooms.length, 0);
   await call('rooms/' + code, token, undefined, 404);
 
-  const origin = 'http://127.0.0.1:' + port;
+
   for (const route of ['/', '/about', '/privacy', '/help', '/contact', '/terms', '/licenses', '/licences', '/delete-account', '/support']) {
     const page = await fetch(origin + route);
-    assert.equal(page.status, 200);
-    const html = await page.text();
-    assert.match(html, /UniqueStream/);
-    if (route === '/') {
-      const head = html.match(/<head>([\s\S]*?)<\/head>/i);
-      assert.ok(head && head[1].includes('<meta name="google-site-verification" content="8GzYf6cSxKoolnzqqPfmDRSGWqZxuUIk_MtMSoKoX04" />'));
-    }
-    if (['/terms','/privacy','/help'].includes(route)) {
-      assert.match(html, /Mic Share/);
-      assert.match(html, /Accessibility/);
-    }
-    if (route === '/help') assert.match(html, /id="sign-in">Need help signing in/);
-    if (route === '/licenses') {
-      const files = [...html.matchAll(/href="(\/assets\/licenses\/[^"]+)"/g)];
-      assert.equal(files.length, 6);
-      for (const [, file] of files) {
-        const response = await fetch(origin + file);
-        assert.equal(response.status, 200);
-        assert.ok((await response.text()).length > 200);
-      }
-    }
-    assert.doesNotMatch(html, /admin\/app\.js/);
+    assert.equal(page.status,404,route);
   }
-  assert.match(await (await fetch(origin + '/admin')).text(), /admin\/app\.js/);
-  for (const file of ['/admin/app.js','/admin/styles.css','/assets/mark.svg', '/assets/logo.png','/assets/scene.svg','/assets/site.css']) {
-    assert.equal((await fetch(origin + file)).status, 200);
+  for(const route of ['/admin','/admin/']){
+    assert.match(await (await fetch(origin+route)).text(),/admin\/app\.js/);
+  }
+  for(const file of ['/admin/app.js','/admin/styles.css','/admin/mark.svg','/health']){
+    assert.equal((await fetch(origin+file)).status,200,file);
+  }
+  for(const file of ['/assets/mark.svg','/admin/app.jsx']){
+    assert.equal((await fetch(origin+file)).status,404,file);
   }
   const db = new (require('better-sqlite3'))(path.join(cwd,'test.db'));
   t.after(() => db.close());
@@ -192,4 +194,10 @@ test('admin controls, shared budget and open rooms', {timeout: 15000}, async t =
   });
   assert.equal(logout.status,200);
   await call('account',guest.token,undefined,401);
+  assert.equal((await fetch(endpoint,{method:'DELETE',headers:signed})).status,204);
+  assert.equal((await refresh()).status,401);
+  signed.Cookie=(await login(password)).headers.get('set-cookie').split(';')[0];
+  assert.equal((await refresh()).status,200);
+  fs.writeFileSync(path.join(cwd,'advance'),'1');
+  assert.equal((await refresh()).status,401);
 });

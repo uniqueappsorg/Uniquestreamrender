@@ -6,8 +6,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends python3 make g+
 COPY server.js ./
 COPY usage.js fairQuota.js ./
 COPY admin ./admin
-COPY public ./public
-COPY website.js ./
 ENV PORT=8080 DB_PATH=/data/talk.db
 VOLUME /data
 EXPOSE 8080

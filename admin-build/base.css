@@ -9,3 +9,53 @@
   #usage tr { break-inside:avoid; }
   #usage thead { position:static; }
 }
+@media screen {
+:root {color-scheme:dark; background:#07090e;color:#e5eaf3;font-family:Inter,system-ui,sans-serif}
+.entry {display:grid;place-items:center;min-height:100vh;min-height:100dvh;padding:20px;background:radial-gradient(ellipse at 50% 10%,#132953,transparent 60%),linear-gradient(140deg,#070912,#050609)}
+.signin {width:min(100%,425px);padding:clamp(24px,6vw,40px);background:linear-gradient(155deg,#151f32,#0d111b 70%);border:1px solid #ffffff20;border-radius:26px;box-shadow:0 28px 90px #0008}
+.brand {display:flex;align-items:center;gap:10px;font-weight:750;font-size:19px;letter-spacing:-.6px;margin-bottom:36px}
+.brand img {width:38px}
+h1 {font-weight:720;font-size:28px;letter-spacing:-1px;line-height:1.2}
+.signin p,.pagehead small,.signin small {color:#abb8ce;font-size:13px;margin-top:9px}
+.signin label {display:block;font-size:13px;font-weight:600;margin:26px 0 8px}
+.secret,.roomsearch {display:flex;background:#080d17;border:1px solid #364057;border-radius:13px;width:100%}
+.secret input,.roomsearch {padding:13px;font-size:16px}
+.secret input {background:transparent;min-width:0;flex:1;outline:0}
+.secret button {padding:0 15px;color:#bdc8da}
+.secret:focus-within,:focus-visible {outline:2px solid #639cff;outline-offset:3px}
+.signin .submit {width:100%;border-radius:13px;background:#225bea;padding:14px;font-size:15px;color:white;font-weight:650;margin:20px 0}
+.signin .submit:hover {background:#306bff}
+.signin small {display:block;text-align:center;margin:0;font-size:12px}
+.signin [role=alert],.urgent {color:#ffad99}
+.topline,.pagehead {display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding-block:14px}
+.pagehead>div {margin-right:auto}
+.pagehead button,header button {border:1px solid #ffffff20;background:#182032;border-radius:12px;font-size:12px;padding:9px 12px}
+.timer {font:600 14px ui-monospace,monospace;padding-right:5px}
+.timer:before {content:'◷ ';color:#8aadff}
+.glass-card {background:linear-gradient(140deg,#141d2a,#0e141e);border:1px solid #ffffff17;box-shadow:0 8px 25px #0002;padding:20px;border-radius:20px}
+.glass-card h2,.glass-card h3 {letter-spacing:-.35px}
+.glass-card h3 {font-size:16px;padding-top:12px}
+.glass-card .rounded-xl:not(button),#usage .bg-slate-800 {background-color:#ffffff08;border-color:#ffffff12}
+#usage .rounded-xl {overflow-wrap:anywhere}
+#usage table tbody tr:hover {background:#ffffff0b}
+input {accent-color:#518cff;max-width:100%}
+button {transition:background-color .18s,border-color .18s}
+button:hover {border-color:#659aff}
+button:disabled {opacity:.55;cursor:default}
+aside .glass-card {padding:12px;top:92px}
+[aria-current=page] {background:#2158da;color:white;border-color:#4981fc}
+aside button[aria-current=page]:before {content:'●';font-size:10px;margin-right:10px}
+nav {margin:0 10px 10px;border-radius:20px;border:1px solid #ffffff20;box-shadow:0 8px 28px #0008}
+nav button:not([aria-current]) {color:#bdc8da}
+@media(max-width:700px){
+.topline {justify-content:center;padding-block:10px}
+.topline>div:first-child {width:100%}
+.topline>div:last-child {width:100%;justify-content:space-between;gap:5px}
+header .topline button {padding:8px;font-size:12px}
+.timer {font-size:12px}
+.glass-card {padding:14px}
+.pagehead h1 {font-size:23px}
+.pagehead button {padding:8px}
+main .flex.justify-between:not(button) {flex-wrap:wrap;gap:6px}
+}
+}
