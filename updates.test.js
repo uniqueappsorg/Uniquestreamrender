@@ -52,3 +52,22 @@ test('reject external redirects',async t=>{
   const get=await setup(t,async url=>url.endsWith('/latest')?Response.json(row):Response.redirect('https://example.org/',302));
   assert.equal((await get('updates/16/apk',auth)).status,502);
 });
+test('trim copied Render credentials without exposing them and recover after a failed refresh', async t=>{
+  let status = 200;
+  const get=await setup(t,async(_,opt)=>{
+    assert.equal(opt.headers.Authorization,'Bearer private-test');
+    return status===200 ? Response.json(row) : new Response('sensitive upstream error',{status});
+  },' UPDATE_GITHUB_TOKEN="Bearer private-test"  ');
+  assert.equal((await get('updates')).status,200);
+  for(const n of [401,403,404,429,502]){
+    status=n;
+    const admin=await (await get('admin/updates/sync',{...auth,method:'POST'})).json();
+    assert.match(admin.error,new RegExp(String(n)));
+    assert.equal(admin.release,null);
+    const publicResult=await get('updates');
+    assert.equal(publicResult.status,503);
+    assert.doesNotMatch(JSON.stringify(admin)+await publicResult.text(),/private-test|sensitive upstream/);
+  }
+  status=200;
+  assert.equal((await (await get('admin/updates/sync',{...auth,method:'POST'})).json()).release.code,16);
+});

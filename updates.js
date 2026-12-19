@@ -21,7 +21,17 @@ function parseRelease(row) {
 }
 
 function mount({app,adminAuth,auth,rateLimit,token=process.env.UPDATE_GITHUB_TOKEN,request=fetch}) {
-  let cached, checked=0, pending, failure='', retryAfter=0;
+  token = (token || '').trim().replace(/^UPDATE_GITHUB_TOKEN\s*=\s*/i,'')
+    .replace(/^(['"])(.*)\1$/, '$2').trim().replace(/^(Bearer|token)\s+/i,'').trim();
+  let cached, checked=0, pending, failure='', retryAfter=0, reason='';
+  function unavailable(code, message) {
+    cached = null;
+    checked = 0;
+    reason = code;
+    failure = message;
+    retryAfter = Date.now()+30000;
+    return null;
+  }
   const headers = accept => ({Accept:accept,Authorization:'Bearer '+token,'User-Agent':'UniqueStream-Updates'});
   function sync(force=false) {
     if (pending) return pending;
@@ -29,20 +39,40 @@ function mount({app,adminAuth,auth,rateLimit,token=process.env.UPDATE_GITHUB_TOK
     if (!force && checked && Date.now()-checked < ttl) return Promise.resolve(cached);
     pending = (async()=>{
       try {
-        if (!token) throw Error('Missing configuration');
+        if (!token) return unavailable('feed_unavailable',
+          'Set UPDATE_GITHUB_TOKEN on Render with read-only Contents access to UniqueStream.');
+        if (/[^!-~]/.test(token)) return unavailable('feed_unavailable',
+          'UPDATE_GITHUB_TOKEN contains spaces or invalid characters. Paste the token value only.');
         const response = await request(base+'/latest',{headers:headers('application/vnd.github+json'),
           redirect:'error',signal:AbortSignal.timeout(15000)});
-        if (!response.ok) throw Error('Upstream unavailable');
-        cached = parseRelease(await response.json());
+        if (!response.ok) {
+          const status = response.status;
+          await response.body?.cancel();
+          if (status===401) return unavailable('feed_access',
+            'GitHub 401 · Token rejected. Check expiry or revocation and replace UPDATE_GITHUB_TOKEN on Render.');
+          if (status===429 || (status===403 && (response.headers.get('x-ratelimit-remaining')==='0' ||
+              response.headers.has('retry-after')))) return unavailable('feed_busy',
+            'GitHub '+status+' · Rate limited. Wait before syncing again.');
+          if (status===403 || status===404) return unavailable(status===403?'feed_denied':'release_not_visible',
+            'GitHub '+status+' · '+(status===403?'Release access denied.':'No visible stable release.')+
+            ' Check that the token selects uniqueappsorg/UniqueStream (not Uniquestreamrender) with Contents: Read-only, and that a stable release is published.');
+          return unavailable('feed_unreachable','GitHub HTTP '+status+' · Release lookup failed. Retry shortly.');
+        }
+        const row = await response.json();
+        try {
+          cached = parseRelease(row);
+        } catch (error) {
+          return unavailable('release_invalid',error.message==='Unexpected release' ?
+            'Expected a published stable tag such as v1.1.0.' :
+            'Expected exactly one uploaded UniqueStream-direct-CODE.apk with SHA-256, up to 256 MiB.');
+        }
         checked = Date.now();
         retryAfter = 0;
-        failure = '';
+        reason = failure = '';
         return cached;
-      } catch {
-        failure = token ? 'Check repository access, the latest stable tag and the direct APK asset.' :
-          'Set UPDATE_GITHUB_TOKEN in the server environment with read-only Contents access to UniqueStream.';
-        retryAfter = Date.now()+30000;
-        return null;
+      } catch (error) {
+        return unavailable('feed_unreachable',error.name==='TimeoutError' ?
+          'GitHub release request timed out. Retry sync.' : 'Cannot read GitHub response. Check Render connectivity and retry.');
       }
     })().finally(()=>{ pending=null; });
     return pending;
@@ -57,7 +87,7 @@ function mount({app,adminAuth,auth,rateLimit,token=process.env.UPDATE_GITHUB_TOK
   app.post('/api/admin/updates/sync',adminAuth,rateLimit(10,60000),admin(true));
   app.get('/api/updates',rateLimit(600,60000),async (_req,res)=>{
     const result = await sync();
-    if (!result) return res.status(503).json({error:'Update check unavailable'});
+    if (!result) return res.status(503).json({error:'Update check unavailable',reason});
     res.json(result.release);
   });
   app.get('/api/updates/:code/apk',auth,rateLimit(6,60000,true),async (req,res)=>{
