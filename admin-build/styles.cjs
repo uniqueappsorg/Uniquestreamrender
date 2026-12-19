@@ -8,7 +8,7 @@ async function buildStyles() {
   const from = 'base.css';
   const to = '../admin/styles.css';
   const result = await postcss([
-    tailwind({ content: ['../admin/app.jsx', '../admin/Usage.jsx', '../admin/index.html'] }),
+    tailwind({ content: ['../admin/app.jsx', '../admin/Usage.jsx', '../admin/Updates.jsx', '../admin/index.html'] }),
     autoprefixer(),
   ]).process(await fs.readFile(from, 'utf8'), { from, to });
   for (const warning of result.warnings()) console.warn(warning.toString());

@@ -1,3 +1,4 @@
+import Updates from "./Updates";
 import Usage from "./Usage";
 import React from 'react';
 import { createRoot } from 'react-dom/client';
@@ -77,7 +78,7 @@ function AdminApp() {
 
   const [pwInput, setPwInput] = useState('');
   const [authed, setAuthed] = useState(false);
-  const [tab, setTab] = useState(()=>['youtube','talk','rooms'].includes(location.hash.slice(1))?location.hash.slice(1):'overview');
+  const [tab, setTab] = useState(()=>['youtube','talk','rooms','updates'].includes(location.hash.slice(1))?location.hash.slice(1):'overview');
   const [state, setState] = useState(null);
   const [draft, setDraft] = useState(null);
   const [dirty, setDirty] = useState(false);
@@ -246,6 +247,7 @@ function AdminApp() {
   const navItems = [
     { id: 'overview', label: 'Overview' },
     { id: 'youtube', label: 'YouTube' },
+    { id: 'updates', label: 'Updates' },
     { id: 'talk', label: 'Talk Rooms' },
     { id: 'rooms', label: `Open (${state?.rooms?.length || 0})` },
   ];
@@ -341,6 +343,7 @@ function AdminApp() {
             </div>
           )}
 
+          {tab === "updates" && <Updates api={api} paused={paused}/>}
           {/* Top Telemetry Cards */}
           {(tab === 'overview' || tab === 'youtube') && (
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
@@ -587,7 +590,7 @@ function AdminApp() {
 
       {/* Mobile Bottom Navigation Bar */}
       <nav className="lg:hidden fixed bottom-0 inset-x-0 z-40 bg-[#0B1220]/95 backdrop-blur-xl border-t border-slate-400/15 px-2 py-1.5">
-        <div className="grid grid-cols-4 gap-1">
+        <div className="grid grid-cols-5 gap-1">
           {navItems.map((item) => (
             <button
               key={item.id}
@@ -598,7 +601,7 @@ function AdminApp() {
                   : 'text-[#64748B]'
               }`}
             >
-              {item.label}
+              {item.id==="talk"?"Talk":item.label}
             </button>
           ))}
         </div>

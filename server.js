@@ -575,6 +575,7 @@ function adminAuth(req,res,next) {
   next();
 }
 
+require("./updates").mount({app,adminAuth,auth,rateLimit});
 const usage = require("./usage");
 const eraseUsage = usage.mount({app,db,pg:neonSql,ready:neonReady,auth,adminAuth,rateLimit,day:pacificQuotaDay});
 app.get('/api/admin/state', rateLimit(60, 60_000), adminAuth, async (_req, res) => {
