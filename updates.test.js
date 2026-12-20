@@ -71,3 +71,8 @@ test('trim copied Render credentials without exposing them and recover after a f
   status=200;
   assert.equal((await (await get('admin/updates/sync',{...auth,method:'POST'})).json()).release.code,16);
 });
+test('stable rebuilds keep their display version and require matching APK code',()=>{
+  assert.equal(parseRelease({...row,tag_name:'v1.1.0-build.16'}).release.version,'1.1.0');
+  for (const tag_name of ['v1.1.0-build.17','v1.1.0-beta.16'])
+    assert.throws(()=>parseRelease({...row,tag_name}));
+});

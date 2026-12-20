@@ -7,7 +7,8 @@ const maxBytes = 256 * 1024 * 1024;
 
 // Publish only an explicitly named Android build. Never expose source, other assets or upstream URLs.
 function parseRelease(row) {
-  const version = /^v(\d+\.\d+\.\d+)$/.exec(row.tag_name || '')?.[1];
+  const tag = /^v(\d+\.\d+\.\d+)(?:-build\.([1-9]\d{0,9}))?$/.exec(row.tag_name || '');
+  const version = tag?.[1];
   if (!version || row.draft || row.prerelease || !row.published_at) throw Error('Unexpected release');
   const candidates = row.assets.filter(a => /^UniqueStream-direct-[1-9]\d{0,9}\.apk$/.test(a.name));
   const asset = candidates[0];
@@ -15,7 +16,7 @@ function parseRelease(row) {
       asset.id < 1 || !Number.isSafeInteger(asset.size) || asset.size < 1 || asset.size > maxBytes ||
       !/^sha256:[a-f0-9]{64}$/.test(asset.digest)) throw Error('Invalid APK');
   const code = Number(asset.name.slice('UniqueStream-direct-'.length,-4));
-  if (code > 2100000000) throw Error('Invalid build');
+  if ((tag[2] && Number(tag[2]) !== code) || code > 2100000000) throw Error('Invalid build');
   return {id:asset.id, release:{code,version,notes:(row.body || '').trim().slice(0,4000),
     sha256:asset.digest.slice(7),bytes:asset.size,published:row.published_at}};
 }
