@@ -94,23 +94,34 @@ function mount({app,adminAuth,auth,rateLimit,token=process.env.UPDATE_GITHUB_TOK
   app.get('/api/updates/:code/apk',auth,rateLimit(6,60000,true),async (req,res)=>{
     const current = await sync();
     if (!current || req.params.code !== String(current.release.code)) return res.sendStatus(404);
+    const size = current.release.bytes;
+    const raw = req.get('Range');
+    const start = raw ? Number(/^bytes=([0-9]+)-$/.exec(raw)?.[1]) : 0;
+    if (!Number.isSafeInteger(start) || start>=size)
+      return res.set('Content-Range','bytes */'+size).sendStatus(416);
+    const range = start ? {Range:'bytes='+start+'-'} : undefined;
     const abort = new AbortController();
     const signal = AbortSignal.any([abort.signal,AbortSignal.timeout(10*60000)]);
     res.once('close',()=>abort.abort());
     try {
       let upstream = await request(base+'/assets/'+current.id,{
-        headers:headers('application/octet-stream'),redirect:'manual',signal});
+        headers:{...headers('application/octet-stream'),...range},redirect:'manual',signal});
       if (upstream.status===302) {
         const url = new URL(upstream.headers.get('location'));
         if (url.protocol!=='https:' || !['release-assets.githubusercontent.com','objects.githubusercontent.com'].includes(url.hostname)
             || url.port || url.username || url.password) throw Error('Unexpected asset host');
         // Signed GitHub asset URL. Never forward the private repo credential.
-        upstream = await request(url,{redirect:'error',signal});
+        upstream = await request(url,{redirect:'error',signal,headers:range});
       }
       const length = upstream.headers.get('content-length');
-      if (upstream.status!==200 || !upstream.body || (length && Number(length)!==current.release.bytes))
+      const partial = start>0 && upstream.status===206;
+      const contentRange = 'bytes '+start+'-'+(size-1)+'/'+size;
+      const bytes = partial ? size-start : size;
+      if ((!partial && upstream.status!==200) || !upstream.body || (length && Number(length)!==bytes) ||
+          (partial && upstream.headers.get('content-range')!==contentRange))
         throw Error('Download unavailable');
-      res.set({'Content-Type':'application/vnd.android.package-archive','Content-Length':String(current.release.bytes),
+      if (partial) res.status(206).set('Content-Range',contentRange);
+      res.set({'Accept-Ranges':'bytes','Content-Type':'application/vnd.android.package-archive','Content-Length':String(bytes),
         'Content-Disposition':'attachment; filename="UniqueStream-direct-'+current.release.code+'.apk"',
         'X-Content-Type-Options':'nosniff'});
       await pipeline(Readable.fromWeb(upstream.body),res,{signal});

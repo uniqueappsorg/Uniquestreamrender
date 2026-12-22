@@ -76,3 +76,17 @@ test('stable rebuilds keep their display version and require matching APK code',
   for (const tag_name of ['v1.1.0-build.17','v1.1.0-beta.16'])
     assert.throws(()=>parseRelease({...row,tag_name}));
 });
+
+test('resume supports validated suffix, rejects invalid offsets',async t=>{
+  const get = await setup(t,async (url,opt)=>{
+    if (url.endsWith('/latest')) return Response.json(row);
+    assert.equal(opt.headers.Range,'bytes=1-');
+    return new Response('pk',{status:206,headers:{'Content-Range':'bytes 1-2/3'}});
+  });
+  const download = range=>get('updates/16/apk',{headers:{...auth.headers,Range:range}});
+  const response=await download('bytes=1-');
+  assert.equal(response.status,206);
+  assert.equal(await response.text(),'pk');
+  assert.equal((await download('bytes=3-')).status,416);
+  assert.equal((await download('bytes=0-2,3-')).status,416);
+});

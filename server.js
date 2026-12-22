@@ -111,7 +111,7 @@ CREATE TABLE IF NOT EXISTS youtube_quota_usage (
 );
 CREATE TABLE IF NOT EXISTS rooms (
   code TEXT PRIMARY KEY, name TEXT NOT NULL, topic TEXT DEFAULT '', host_id TEXT NOT NULL,
-  is_public INTEGER DEFAULT 1, open_mic INTEGER DEFAULT 1, locked INTEGER DEFAULT 0,
+  is_public INTEGER DEFAULT 0, open_mic INTEGER DEFAULT 1, locked INTEGER DEFAULT 0,
   max_members INTEGER DEFAULT 8, created_at INTEGER NOT NULL, closed_at INTEGER
 );
 CREATE TABLE IF NOT EXISTS messages (
@@ -136,7 +136,6 @@ CREATE INDEX IF NOT EXISTS idx_messages_room ON messages(room_code, id);
   sessionUser: db.prepare('SELECT u.*, s.created_at AS session_created_at FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token = ?'),
   insertRoom: db.prepare('INSERT INTO rooms (code, name, topic, host_id, is_public, open_mic, max_members, created_at) VALUES (?,?,?,?,?,?,?,?)'),
   roomByCode: db.prepare('SELECT * FROM rooms WHERE code = ? AND closed_at IS NULL'),
-  publicRooms: db.prepare('SELECT * FROM rooms WHERE is_public = 1 AND closed_at IS NULL ORDER BY created_at DESC LIMIT 50'),
   ownedRooms: db.prepare('SELECT * FROM rooms WHERE host_id = ? AND closed_at IS NULL ORDER BY created_at DESC LIMIT 50'),
   closeRoom: db.prepare('UPDATE rooms SET closed_at = ? WHERE code = ?'),
   setLocked: db.prepare('UPDATE rooms SET locked = ? WHERE code = ?'),
@@ -179,7 +178,7 @@ if (neonSql) {
     )`);
     await neonSql.query(`CREATE TABLE IF NOT EXISTS talk_rooms (
     code TEXT PRIMARY KEY, name TEXT NOT NULL, topic TEXT NOT NULL DEFAULT '',
-    host_id TEXT NOT NULL, is_public BOOLEAN NOT NULL DEFAULT TRUE,
+    host_id TEXT NOT NULL, is_public BOOLEAN NOT NULL DEFAULT FALSE,
     open_mic BOOLEAN NOT NULL DEFAULT TRUE, locked BOOLEAN NOT NULL DEFAULT FALSE,
     max_members INTEGER NOT NULL, created_at BIGINT NOT NULL, closed_at BIGINT
     )`);
@@ -374,13 +373,6 @@ async function roomByCode(code) {
   return q.roomByCode.get(code) || null;
 }
 
-async function listPublicRooms() {
-  if (neonSql) { await neonReady; return neonSql.query(
-    'SELECT * FROM talk_rooms WHERE is_public = TRUE AND closed_at IS NULL ORDER BY created_at DESC LIMIT 50'
-  ); }
-  return q.publicRooms.all();
-}
-
 async function listOwnedRooms(userId) {
   if (neonSql) { await neonReady; return neonSql.query(
     'SELECT * FROM talk_rooms WHERE host_id = $1 AND closed_at IS NULL ORDER BY created_at DESC LIMIT 50', [userId]
@@ -454,7 +446,7 @@ function roomDto(r) {
   const lr = live.get(r.code);
   return {
     code: r.code, name: r.name, topic: r.topic, hostId: r.host_id,
-    isPublic: !!r.is_public, openMic: !!r.open_mic, locked: !!r.locked,
+    isPublic: false, openMic: !!r.open_mic, locked: !!r.locked,
     maxMembers: r.max_members, members: lr ? lr.members.size : 0, createdAt: r.created_at,
   };
 }
@@ -1007,10 +999,8 @@ app.post('/api/youtube/oauth/access-token', auth, async (req, res) => {
   } catch (e) { console.error('YouTube token refresh failed:', e.message); res.status(503).json({ error: 'Could not refresh YouTube authorization' }); }
 });
 
-app.get('/api/rooms', auth, async (_req, res) => {
-  try { res.json((await listPublicRooms()).map(roomDto)); }
-  catch (e) { console.error('list rooms failed:', e); res.status(503).json({ error: 'room database unavailable' }); }
-});
+// Old clients expect an array. Never expose an invitation directory.
+app.get('/api/rooms', auth, (_req, res) => res.json([]));
 
 app.get('/api/rooms/mine', auth, async (req, res) => {
   try { res.json((await listOwnedRooms(req.user.id)).map(roomDto)); }
@@ -1021,7 +1011,7 @@ app.post('/api/rooms', auth, async (req, res) => {
   if (!runtimeConfig.talkRoomsEnabled) return res.status(503).json({ error: 'Talk Rooms are currently paused by admin' });
   const name = clean(req.body.name, 40) || `${req.user.name}'s room`;
   const topic = clean(req.body.topic, 80);
-  const isPublic = req.body.isPublic === false ? 0 : 1;
+  const isPublic = 0;
   const openMic = req.body.openMic === false ? 0 : 1;
   const max = Math.min(Math.max(parseInt(req.body.maxMembers || 8, 10) || 8, 2), runtimeConfig.maxRoomMembers);
   try {

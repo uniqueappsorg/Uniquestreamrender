@@ -164,6 +164,14 @@ test('admin controls, shared budget and open rooms', {timeout: 15000}, async t =
   assert.equal((await remove(other.token,account.id)).status,400);
   assert.equal((await remove('',account.id)).status,401);
   const owned = await call('rooms',token,{isPublic:true});
+  assert.equal(owned.isPublic, false);
+  assert.equal(db.prepare("SELECT is_public FROM rooms WHERE code=?").get(owned.code).is_public, 0);
+  // Simulate a legacy room marked public before the private-only rollout.
+  db.prepare("UPDATE rooms SET is_public=1 WHERE code=?").run(owned.code);
+  assert.deepEqual(await call("rooms",other.token), []);
+  assert.equal((await call("rooms/mine",token)).find(r => r.code === owned.code).isPublic, false);
+  assert.deepEqual(await call('rooms',token), []);
+  assert.ok((await call('rooms/mine',token)).some(r => r.code === owned.code));
   const insert = db.prepare('INSERT INTO messages(room_code,user_id,name,text,ts) VALUES (?,?,?,?,?)');
   insert.run(owned.code,other.user.id,'Other','Room history',Date.now());
   insert.run('OLD',account.id,'Guest','Own message',Date.now());
