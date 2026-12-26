@@ -531,7 +531,8 @@ app.post('/api/youtube/quota/reserve', rateLimit(12000, 60_000), auth, rateLimit
       minChatMs: total>=runtimeConfig.youtubeChatQuotaBudget*0.90 ? 30000 : 0,
       day: pacificQuotaDay(),
       budgetUnits: runtimeConfig.youtubeChatQuotaBudget,
-      config: runtimeConfig,
+      chatTiming: true,
+      config: req.body.configVersion === runtimeConfigUpdatedAt ? undefined : runtimeConfig,
       updatedAt: runtimeConfigUpdatedAt,
     });
   } catch (error) {

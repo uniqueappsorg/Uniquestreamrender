@@ -62,7 +62,7 @@ test('admin controls, shared budget and open rooms', {timeout: 15000}, async t =
   await call('admin/usage',token,undefined,401);
   const at=Date.now();
   const snapshot={sid:require('node:crypto').randomUUID(),seq:2,start:at-50000,at,liveMs:49000,state:'live',
-    counts:{incoming:8,empty:2,peakMps:6,last60:8,displayed:4,uiBatches:2,priorityShown:1,uiSkipped:3},methods:{'liveChatMessages.list':[4,1,100,1,4,0,0,0,0,0,0,0,0,0,0]}};
+    counts:{drawMs:150,drawSamples:3,reserveMs:160,reserveSamples:2,incoming:8,empty:2,peakMps:6,last60:8,displayed:4,uiBatches:2,priorityShown:1,uiSkipped:3},methods:{'subscriptions.list':[1,0,20,0,1,0,0,0,0,0,0,0,0,0,0],'liveChatMessages.list':[4,1,100,1,4,0,0,0,0,0,0,0,0,0,0]}};
   await call('youtube/usage',token,{...snapshot,counts:{chatText:'private'}},400);
   await call('youtube/usage',token,{...snapshot,methods:{'channels.list':[1]}},400);
   await call('youtube/usage',token,snapshot);
@@ -70,10 +70,12 @@ test('admin controls, shared budget and open rooms', {timeout: 15000}, async t =
   await call('youtube/usage',token,{...snapshot,seq:1,counts:{incoming:1}});
   const report=await call('admin/usage');
   assert.equal(report.active,1);
-  assert.equal(report.units,20);
+  assert.equal(report.units,21);
+  assert.equal(report.counts.drawMs,150);
+  assert.equal(report.counts.reserveSamples,2);
   assert.equal(report.counts.incoming,8);
   assert.equal(report.counts.last60,8); assert.equal(report.history[0].displayed,4); assert.equal(report.counts.peakMps,6);
-  assert.equal(report.calls[0].p99UpperMs,50);
+  assert.equal(report.calls.find(row => row.method === 'liveChatMessages.list').p99UpperMs,50);
   await call('admin/usage',password,{date:report.to,units:9865});
   assert.equal((await call('admin/usage')).official[0].units,9865);
   await call('youtube/usage',token,{...snapshot,seq:3,state:'ended'});
@@ -94,7 +96,13 @@ test('admin controls, shared budget and open rooms', {timeout: 15000}, async t =
   assert.equal(config.youtubeSubscriberPollIntervalMs, 15000);
   const reserve = async kind => (await call('youtube/quota/reserve', token, {kind})).allowed;
   assert.equal(await reserve('subscriber_poll'), false);
-  assert.equal(await reserve('subscriber_names'),false);
+  const version = (await call('config')).updatedAt;
+  const compact = await call('youtube/quota/reserve', token, {kind:'subscriber_names',configVersion:version});
+  assert.equal(compact.allowed,false);
+  assert.equal(compact.chatTiming,true);
+  assert.equal(compact.config,undefined);
+  assert.equal((await call('youtube/quota/reserve', token, {kind:'subscriber_names',configVersion:version-1})).config.youtubeSubscriberNamesMinutes,7);
+  await call('youtube/quota/reserve',token,{kind:'subscriptions.list'},400);
   assert.equal(config.youtubeChatBackoffMinutes,9);
   const multi = await call('youtube/quota/reserve', token, {kind:'chat_send', count:2});
   assert.equal(multi.allowed, false);

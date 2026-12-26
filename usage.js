@@ -11,10 +11,12 @@ const costs = {
 // This table cannot grant a quota reservation.
 const reportCosts = {
   ...costs,
+  // Subscriber names use the dedicated subscriber_names gate for reservations.
+  'subscriptions.list':1,
   'liveChatMessages.delete':20,'liveChatBans.insert':200,'liveChatBans.delete':200,
   'liveChatModerators.list':50,'liveChatModerators.insert':200,'liveChatModerators.delete':200
 };
-const counters = new Set('displayed uiSkipped priorityShown uiBatches peakMps last60 incoming history outgoing sendFailed sendTap duplicates echoes empty pages superChat membership delayMs delayed fallbackShort fallbackHttp fallbackNetwork reconnect limited quotaError networkError unreserved streamMs width height samples dropped kbpsSum fpsSum'.split(' '));
+const counters = new Set('displayed uiSkipped priorityShown uiBatches peakMps last60 incoming history outgoing sendFailed sendTap duplicates echoes empty pages superChat membership delayMs delayed drawMs drawSamples reserveMs reserveSamples fallbackShort fallbackHttp fallbackNetwork reconnect limited quotaError networkError unreserved streamMs width height samples dropped kbpsSum fpsSum'.split(' '));
 const limits = [50,100,250,500,1000,2000,5000,10000,30000,120000,Infinity];
 const states = new Set(['setup','connecting','live','reconnecting','ended','failed']);
 const integer = (n,max) => Number.isSafeInteger(n) && n>=0 && n<=max;

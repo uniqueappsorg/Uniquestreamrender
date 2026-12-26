@@ -55,7 +55,9 @@ export default function Usage({api,paused,today,pct}){
     ['Incoming',c.incoming||0],['Sent to YouTube',c.outgoing||0],['Send taps',c.sendTap||0],['Failed sends',c.sendFailed||0],
     ['History messages',c.history||0],['Empty batches',c.empty||0],['Chat batches',c.pages||0],['Duplicates',c.duplicates||0],
     ['Self echoes',c.echoes||0],['Super Chats',c.superChat||0],['Membership events',c.membership||0],
-    ['Avg delay · ms',c.delayed?Math.round(c.delayMs/c.delayed):null],['Reconnects',c.reconnect||0],
+    ['Published → received · avg ms',c.delayed?Math.round(c.delayMs/c.delayed):null],
+    ['Received → first visible · avg ms',c.drawSamples?Math.round(c.drawMs/c.drawSamples):null],
+    ['Chat reservation · avg ms',c.reserveSamples?Math.round(c.reserveMs/c.reserveSamples):null],['Reconnects',c.reconnect||0],
     ['Short streams',c.fallbackShort||0],['HTTP fallbacks',c.fallbackHttp||0],['Network fallbacks',c.fallbackNetwork||0],
     ['Quota errors',c.quotaError||0],['Budget blocks',c.limited||0],['Network errors',c.networkError||0],
     ['1k × 2h · est. units',rate==null?null:rate*2000]
