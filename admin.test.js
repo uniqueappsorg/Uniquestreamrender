@@ -78,14 +78,24 @@ test('admin controls, shared budget and open rooms', {timeout: 15000}, async t =
   assert.equal((await call('admin/usage')).official[0].units,9865);
   await call('youtube/usage',token,{...snapshot,seq:3,state:'ended'});
   assert.equal((await call('admin/usage')).active,0);
+  assert.equal((await call('config')).config.youtubeSubscriberNamesMinutes,5);
+  const timing = (await call('admin/config',password,{youtubeSubscriberNamesMinutes:0,
+    youtubeStreamRetryMinutes:90,youtubeChatBackoffMinutes:9,youtubeQuotaRetryMinutes:2,
+    youtubeSubscriberBackoffMinutes:8,youtubeQuietChat:[[3,35],[0,500]]})).config;
+  assert.equal(timing.youtubeStreamRetryMinutes,60);
+  assert.deepEqual(timing.youtubeQuietChat,[[3,35],[1,300],[5,45],[10,60]]);
+  assert.equal((await call('youtube/quota/reserve',token,{kind:'subscriber_names'})).allowed,false);
+  assert.deepEqual((await call('config')).config,timing);
   const {config} = await call('admin/config', password, {
-    youtubeViewerPollIntervalMs: 25000, youtubeSubscriberPollIntervalMs: 15000,
+    youtubeSubscriberNamesMinutes: 7, youtubeViewerPollIntervalMs: 25000, youtubeSubscriberPollIntervalMs: 15000,
     youtubeSubscriberStatsEnabled: false, youtubeChatQuotaBudget: 100, youtubeChatSendUnits: 100
   });
   assert.equal(config.youtubeViewerPollIntervalMs, 25000);
   assert.equal(config.youtubeSubscriberPollIntervalMs, 15000);
   const reserve = async kind => (await call('youtube/quota/reserve', token, {kind})).allowed;
   assert.equal(await reserve('subscriber_poll'), false);
+  assert.equal(await reserve('subscriber_names'),false);
+  assert.equal(config.youtubeChatBackoffMinutes,9);
   const multi = await call('youtube/quota/reserve', token, {kind:'chat_send', count:2});
   assert.equal(multi.allowed, false);
   await call('youtube/quota/reserve', token, {kind:'chat_send', count:0}, 400);
@@ -96,6 +106,8 @@ test('admin controls, shared budget and open rooms', {timeout: 15000}, async t =
   const {code} = await call('rooms', token, {isPublic:false});
   const state = await call('admin/state');
   assert.equal(state.quota.used, 8);
+  assert.equal(await reserve("subscriber_names"), true);
+  assert.equal((await call("admin/state")).quota.used, 9);
   assert.equal(state.rooms[0].code, code);
   assert.equal(state.rooms[0].members, 0);
   assert.ok(state.quota.resetsAt > Date.now());
@@ -132,6 +144,7 @@ test('admin controls, shared budget and open rooms', {timeout: 15000}, async t =
   const db = new (require('better-sqlite3'))(path.join(cwd,'test.db'));
   t.after(() => db.close());
   db.prepare('UPDATE youtube_quota_usage SET units=80').run();
+  assert.equal(await reserve("subscriber_names"), false);
   assert.equal(await reserve('subscriber_poll'), false);
   assert.equal(await reserve('viewer_poll'), false);
   assert.equal(await reserve('chat_poll'), true);

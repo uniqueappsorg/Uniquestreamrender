@@ -85,6 +85,14 @@ smoke test using a temporary database.
   YouTube minimum), watching/views/likes together (10–300 seconds), and subscribers
   (10–300 seconds). Defaults are 30/60/60 seconds. Save & Push Live updates connected
   room sockets. Active linked broadcasts also refresh configuration without a room.
+- Deploy the server first. In YouTube → New subscriber names, choose 1–60 minutes
+  (server default 5) or 0 to pause public name checks independently of channel counts.
+  Each subscriber_names reservation costs one unit and shares the statistics cutoff.
+  Older apps using subscriber_poll for names require an app upgrade for this control.
+  Without a valid name interval, updated apps skip this request.
+- Advanced YouTube timing controls streaming chat fallback, retry delays, error
+  backoff caps and four quiet chat stages. The highest applicable minimum wins.
+  Saving affects future scheduling decisions. Existing requests and sleeps can finish.
 - Polls, chat lookups and chat sends need a successful server reservation. Deploying only
   the APK against an older backend can stop subscriber updates or chat discovery.
   HTTP failures preserve previous counts. Server controls affect updated clients.

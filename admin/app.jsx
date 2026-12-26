@@ -396,7 +396,7 @@ function AdminApp() {
                   checked={draft.youtubeViewerStatsEnabled}
                   onChange={(v) => updateField('youtubeViewerStatsEnabled', v)}
                 />
-                <Toggle label="YouTube subscribers" subtitle="Separate channels.list request shared by all count badges"
+                <Toggle label="YouTube subscribers" subtitle="Master switch for subscriber counts and public names"
                   checked={draft.youtubeSubscriberStatsEnabled} onChange={(v) => updateField('youtubeSubscriberStatsEnabled', v)} />
                 <Toggle
                   label="Zero-Quota No-Data Warning"
@@ -434,10 +434,39 @@ function AdminApp() {
                   hint="Controls concurrent viewers & likes refresh rate"
                   onChange={(sec) => updateField('youtubeViewerPollIntervalMs', sec * 1000)}
                 />
-                <SliderField label="Subscriber Poll Interval" min={10} max={300} step={5} unit="s"
+                <SliderField label="Subscriber count interval" min={10} max={300} step={5} unit="s"
                   value={Math.round(draft.youtubeSubscriberPollIntervalMs / 1000)}
                   hint={`${Math.ceil(3600000 / draft.youtubeSubscriberPollIntervalMs)} max reads/hour per stream. YouTube rounds counts.`}
                   onChange={(sec) => updateField('youtubeSubscriberPollIntervalMs', sec * 1000)} />
+                <SliderField label="New subscriber names" min={0} max={60} step={1} unit=" min"
+                  value={draft.youtubeSubscriberNamesMinutes}
+                  hint={!draft.youtubeSubscriberStatsEnabled || !draft.youtubeSubscriberNamesMinutes
+                    ? 'Paused. Set 0 to stop name checks without stopping counts.'
+                    : `Up to ${Math.ceil(60 / draft.youtubeSubscriberNamesMinutes)} reads per live hour with alerts on. Set 0 to pause.`}
+                  onChange={v => updateField('youtubeSubscriberNamesMinutes', v)} />
+                <details className="space-y-2">
+                  <summary className="cursor-pointer text-sm">Advanced YouTube timing</summary>
+                  <p className="text-xs">YouTube wait times and the chat minimum still apply. Daily quota exhaustion pauses requests until reset.</p>
+                  <SliderField label="Retry streaming chat after fallback" min={1} max={60} step={1} unit=" min"
+                    value={draft.youtubeStreamRetryMinutes} onChange={v => updateField('youtubeStreamRetryMinutes', v)} />
+                  <SliderField label="Retry after denied chat reservation" min={1} max={60} step={1} unit=" min"
+                    value={draft.youtubeQuotaRetryMinutes} onChange={v => updateField('youtubeQuotaRetryMinutes', v)} />
+                  <SliderField label="Maximum chat error and lookup backoff" min={1} max={60} step={1} unit=" min"
+                    value={draft.youtubeChatBackoffMinutes} onChange={v => updateField('youtubeChatBackoffMinutes', v)} />
+                  <SliderField label="Maximum subscriber count error backoff" min={1} max={60} step={1} unit=" min"
+                    value={draft.youtubeSubscriberBackoffMinutes} onChange={v => updateField('youtubeSubscriberBackoffMinutes', v)} />
+                  <p className="text-xs">Quiet chat uses the longest applicable delay. A message resets the idle timer.</p>
+                  {draft.youtubeQuietChat.map((pair, i) => (
+                    <div className="grid grid-cols-2 gap-2" key={i}>
+                      {pair.map((value, j) => (
+                        <SliderField key={j} label={`Stage ${i+1} · ${j ? 'Minimum delay' : 'Idle for'}`}
+                          value={value} min={j ? 5 : 1} max={j ? 300 : 60} step={1} unit={j ? ' s' : ' min'}
+                          onChange={v => updateField('youtubeQuietChat', draft.youtubeQuietChat.map((row,n) =>
+                            n === i ? row.map((old,k) => k === j ? v : old) : row))} />
+                      ))}
+                    </div>
+                  ))}
+                </details>
                 <NumberField
                   label="Daily Quota Budget"
                   value={draft.youtubeChatQuotaBudget}

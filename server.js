@@ -54,6 +54,12 @@ const DEFAULT_CONFIG = {
   youtubeViewerPollIntervalMs: 60_000,
   youtubeSubscriberStatsEnabled: true,
   youtubeSubscriberPollIntervalMs: 60_000,
+  youtubeSubscriberNamesMinutes: 5,
+  youtubeStreamRetryMinutes: 5,
+  youtubeQuotaRetryMinutes: 1,
+  youtubeChatBackoffMinutes: 10,
+  youtubeSubscriberBackoffMinutes: 15,
+  youtubeQuietChat: [[1,20],[2,30],[5,45],[10,60]],
   youtubeSubscriberPollUnits: 1,
   youtubeChatQuotaBudget: YOUTUBE_CHAT_QUOTA_BUDGET,
   youtubeChatPollUnits: 5,
@@ -208,6 +214,15 @@ function sanitizeConfig(raw) {
     youtubeChatPollIntervalMs: num(raw?.youtubeChatPollIntervalMs, 5_000, 300_000, runtimeConfig.youtubeChatPollIntervalMs),
     youtubeSubscriberStatsEnabled: bool(raw?.youtubeSubscriberStatsEnabled, runtimeConfig.youtubeSubscriberStatsEnabled),
     youtubeSubscriberPollIntervalMs: num(raw?.youtubeSubscriberPollIntervalMs, 10000, 300000, runtimeConfig.youtubeSubscriberPollIntervalMs),
+    youtubeSubscriberNamesMinutes: num(raw?.youtubeSubscriberNamesMinutes, 0, 60, runtimeConfig.youtubeSubscriberNamesMinutes),
+    youtubeStreamRetryMinutes: num(raw?.youtubeStreamRetryMinutes, 1, 60, runtimeConfig.youtubeStreamRetryMinutes),
+    youtubeQuotaRetryMinutes: num(raw?.youtubeQuotaRetryMinutes, 1, 60, runtimeConfig.youtubeQuotaRetryMinutes),
+    youtubeChatBackoffMinutes: num(raw?.youtubeChatBackoffMinutes, 1, 60, runtimeConfig.youtubeChatBackoffMinutes),
+    youtubeSubscriberBackoffMinutes: num(raw?.youtubeSubscriberBackoffMinutes, 1, 60, runtimeConfig.youtubeSubscriberBackoffMinutes),
+    youtubeQuietChat: runtimeConfig.youtubeQuietChat.map(([minutes, seconds], index) => {
+      const row = raw?.youtubeQuietChat?.[index];
+      return [num(row?.[0], 1, 60, minutes), num(row?.[1], 5, 300, seconds)];
+    }),
     youtubeSubscriberPollUnits: num(raw?.youtubeSubscriberPollUnits, 1, 50, runtimeConfig.youtubeSubscriberPollUnits),
     youtubeViewerPollIntervalMs: num(raw?.youtubeViewerPollIntervalMs, 10_000, 300_000, runtimeConfig.youtubeViewerPollIntervalMs),
     youtubeChatQuotaBudget: num(raw?.youtubeChatQuotaBudget, 100, 10_000_000, runtimeConfig.youtubeChatQuotaBudget),
@@ -331,11 +346,12 @@ async function reserveYoutubeQuota(kind, count, actor) {
     chat_poll: cfg.youtubeChatEnabled && cfg.youtubeChatPollUnits,
     chat_lookup: cfg.youtubeChatEnabled && 1,
     viewer_poll: cfg.youtubeViewerStatsEnabled && cfg.youtubeViewerPollUnits,
+    subscriber_names: cfg.youtubeSubscriberStatsEnabled && cfg.youtubeSubscriberNamesMinutes > 0 && 1,
     subscriber_poll: cfg.youtubeSubscriberStatsEnabled && cfg.youtubeSubscriberPollUnits,
   }[kind] ?? usage.costs[kind];
   if (!Number.isInteger(cost) || cost < 1) return false;
   // Keep the last fifth of the shared allowance for chat while chat is enabled.
-  const stats = kind === 'viewer_poll' || kind === 'subscriber_poll';
+  const stats = kind === 'subscriber_names' || kind === 'viewer_poll' || kind === 'subscriber_poll';
   // Preserve end-of-broadcast status checks and transitions when close to the cap.
   const essential = ['liveBroadcasts.transition','liveBroadcasts.list','liveStreams.list'].includes(kind);
   const fraction = essential ? 1 : stats && cfg.youtubeChatEnabled ? 0.8 :
@@ -504,7 +520,7 @@ app.post('/api/youtube/quota/reserve', rateLimit(12000, 60_000), auth, rateLimit
     if (kind.startsWith('liveChat') && !Object.hasOwn(usage.costs, kind)) {
       return res.json({allowed:false, reason:'unsupported_operation'});
     }
-    if (!Object.hasOwn(usage.costs,kind) && kind !== 'chat_poll' && kind !== 'chat_send' && kind !== 'viewer_poll' && kind !== 'subscriber_poll' && kind !== 'chat_lookup') {
+    if (!Object.hasOwn(usage.costs,kind) && kind !== 'chat_poll' && kind !== 'chat_send' && kind !== 'viewer_poll' && kind !== 'subscriber_names' && kind !== 'subscriber_poll' && kind !== 'chat_lookup') {
       return res.status(400).json({ error: 'invalid quota operation' });
     }
     const count = kind === 'chat_send' ? (req.body.count ?? 1) : 1;
