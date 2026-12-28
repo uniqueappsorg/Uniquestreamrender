@@ -153,7 +153,10 @@ window. Never include OAuth credentials or stream keys in an audit.
 Set UPDATE_GITHUB_TOKEN in the host environment. Use a fine-grained GitHub token
 limited to uniqueappsorg/UniqueStream with Contents read access. Do not use a
 personal CLI token or commit credentials. Redeploy, then sign in at /admin#updates.
-Use Sync from GitHub to check the latest non-draft, non-prerelease GitHub release.
+The server checks the latest stable GitHub release on startup and five minutes
+after each lookup while awake. No dashboard session is needed. Render Free
+resumes these checks on wake. Sync now requests an immediate check.
+Pausing dashboard refresh only affects the browser.
 A failed sync disables downloads until a valid release is available.
 
 Publish a stable tag such as v1.1.0 with one signed UniqueStream-direct-16.apk
@@ -161,7 +164,7 @@ where 16 is the increasing Android versionCode and 1.1.0 is the exact versionNam
 Only use plain public-facing release notes. The public /api/updates metadata includes
 the first 4000 characters, APK digest and size. A valid app session is required
 for /api/updates/16/apk. Access includes app guest sessions. Do not include secrets,
-source or tester-only notes. Metadata refreshes on request after five minutes.
+source or tester-only notes. App requests also refresh expired metadata.
 Downloads stream through the service and consume hosting bandwidth. Revoke the
 token to stop future reads, and remove a release to withdraw it, then force sync.
 

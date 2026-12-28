@@ -19,8 +19,10 @@ export default function Updates({api, paused}) {
   useEffect(()=>{sync();},[sync]);
   useEffect(()=>{
     if(paused || loading) return;
-    const id = setInterval(()=>sync(),300000);
-    return ()=>clearInterval(id);
+    const refresh=()=>{if(!document.hidden) sync();};
+    const id = setInterval(refresh,30000);
+    document.addEventListener('visibilitychange',refresh);
+    return ()=>{clearInterval(id);document.removeEventListener('visibilitychange',refresh);};
   },[sync,paused,loading]);
   const release = data?.release;
   return <section className="space-y-4" aria-label="Android releases">
@@ -33,12 +35,16 @@ export default function Updates({api, paused}) {
         </div>
         <button type="button" disabled={loading} onClick={()=>sync(true)}
           className="rounded-xl px-4 py-3 bg-blue-600 hover:bg-blue-500 font-semibold text-sm text-white disabled:opacity-60">
-          {loading?'Checking…':'Sync from GitHub'}
+          {loading?'Checking…':'Sync now'}
         </button>
       </div>
       <div role="status" className={error?'text-sm text-amber-300':'text-sm text-emerald-300'}>
-        {error || (loading?'Reading latest stable release…':release?'Synced · '+new Date(data.checked).toLocaleString():'No stable release')}
+        {error || (loading?'Reading latest stable release…':release?'Last synced · '+new Date(data.checked).toLocaleString():'No stable release')}
       </div>
+      {data && <p className="text-sm text-slate-300">
+        {data.nextSync ? 'Auto-sync on · Every 5 minutes while the server is awake · Next check '+new Date(data.nextSync).toLocaleTimeString() : 'Auto-sync off · Configure the GitHub token on Render.'}
+        {paused && ' Dashboard refresh paused.'}
+      </p>}
       {release && <div className="grid gap-3 sm:grid-cols-3">
         {[['Version code',release.code],['Universal APK',(release.bytes/1048576).toFixed(1)+' MB'],['Published',new Date(release.published).toLocaleDateString()]].map(([title,value])=>
           <div key={title} className="rounded-xl bg-slate-800/70 p-4">
@@ -58,7 +64,7 @@ export default function Updates({api, paused}) {
         <p>{release && !error?'Offered to builds below '+release.code+'.':'Waiting for a verified release feed.'} The app checks on Home and from About. Later pauses reminders for 24 hours.</p>
         <p className="font-semibold text-blue-300">Google Play</p>
         <p>Upload the signed AAB in Play Console. Google Play controls availability and installation.</p>
-        <p className="border-t border-slate-700 pt-3 text-xs leading-5">Publish a stable vX.Y.Z tag with plain-text notes and one UniqueStream-direct-CODE.apk file. The server refreshes on demand every five minutes.</p>
+        <p className="border-t border-slate-700 pt-3 text-xs leading-5">Publish a stable vX.Y.Z or vX.Y.Z-build.CODE tag with plain-text notes and one UniqueStream-direct-CODE.apk file. The server checks GitHub on startup even when this page is closed.</p>
         <a href="https://github.com/uniqueappsorg/UniqueStream/releases" target="_blank" rel="noreferrer" className="inline-block text-blue-300 underline">Manage releases on GitHub ↗</a>
       </article>
     </div>

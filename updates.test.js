@@ -90,3 +90,48 @@ test('resume supports validated suffix, rejects invalid offsets',async t=>{
   assert.equal((await download('bytes=3-')).status,416);
   assert.equal((await download('bytes=0-2,3-')).status,416);
 });
+
+test('auto-sync warms cache, refreshes without a dashboard and recovers after failure', async () => {
+  const tasks = new Set();
+  const timers = {
+    setTimeout(run,delay) {
+      assert.equal(delay,300000);
+      const task = {run,unref() {}};
+      tasks.add(task);
+      return task;
+    },
+    clearTimeout(task) { tasks.delete(task); }
+  };
+  const routes = {};
+  const app = {get(path,...handlers){routes[path]=handlers.at(-1);},post(){}};
+  let calls=0, resolveNext;
+  const request = () => {
+    calls++;
+    return new Promise(resolve=>{resolveNext=resolve;});
+  };
+  mount({app,timers,request,token:'test',rateLimit:()=>()=>{}});
+  const read = () => new Promise(resolve=>routes['/api/admin/updates']({}, {json:resolve}));
+  assert.equal(calls,1);
+  const first=read();
+  resolveNext(Response.json(row));
+  assert.equal((await first).release.code,16);
+  assert.equal(calls,1);
+  assert.equal(tasks.size,1);
+  const refresh=[...tasks][0].run();
+  assert.equal(calls,2);
+  const during=read();
+  resolveNext(new Response(null,{status:502}));
+  await refresh;
+  assert.match((await during).error,/502/);
+  assert.equal(tasks.size,1);
+  const retry=[...tasks][0].run();
+  assert.equal(calls,3);
+  resolveNext(Response.json({...row,assets:[{...asset,name:'UniqueStream-direct-17.apk'}]}));
+  await retry;
+  const next=await read();
+  assert.equal(next.release.code,17);
+  assert.equal(next.error,'');
+  assert.ok(next.nextSync>Date.now());
+  assert.equal(calls,3);
+  assert.equal(tasks.size,1);
+});

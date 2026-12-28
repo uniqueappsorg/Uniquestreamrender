@@ -21,10 +21,20 @@ function parseRelease(row) {
     sha256:asset.digest.slice(7),bytes:asset.size,published:row.published_at}};
 }
 
-function mount({app,adminAuth,auth,rateLimit,token=process.env.UPDATE_GITHUB_TOKEN,request=fetch}) {
+function mount({app,adminAuth,auth,rateLimit,token=process.env.UPDATE_GITHUB_TOKEN,request=fetch,
+    timers=globalThis}) {
   token = (token || '').trim().replace(/^UPDATE_GITHUB_TOKEN\s*=\s*/i,'')
     .replace(/^(['"])(.*)\1$/, '$2').trim().replace(/^(Bearer|token)\s+/i,'').trim();
   let cached, checked=0, pending, failure='', retryAfter=0, reason='';
+  let timer, nextSync=0;
+  // Share one refresh across startup, background checks, app traffic and admin requests.
+  function schedule() {
+    if (!token) return;
+    timers.clearTimeout(timer);
+    nextSync = Date.now()+ttl;
+    timer = timers.setTimeout(()=>sync(true),ttl);
+    timer.unref();
+  }
   function unavailable(code, message) {
     cached = null;
     checked = 0;
@@ -75,15 +85,16 @@ function mount({app,adminAuth,auth,rateLimit,token=process.env.UPDATE_GITHUB_TOK
         return unavailable('feed_unreachable',error.name==='TimeoutError' ?
           'GitHub release request timed out. Retry sync.' : 'Cannot read GitHub response. Check Render connectivity and retry.');
       }
-    })().finally(()=>{ pending=null; });
+    })().finally(()=>{ pending=null; schedule(); });
     return pending;
   }
   function admin(force) {
     return async (_req,res)=>{
       const result = await sync(force);
-      res.json({configured:Boolean(token),checked,release:result?.release || null,error:failure});
+      res.json({configured:Boolean(token),checked,nextSync,release:result?.release || null,error:failure});
     };
   }
+  if (token) void sync();
   app.get('/api/admin/updates',adminAuth,admin(false));
   app.post('/api/admin/updates/sync',adminAuth,rateLimit(10,60000),admin(true));
   app.get('/api/updates',rateLimit(600,60000),async (_req,res)=>{
