@@ -158,6 +158,7 @@ after each lookup while awake. No dashboard session is needed. Render Free
 resumes these checks on wake. Sync now requests an immediate check.
 Pausing dashboard refresh only affects the browser.
 A failed sync disables downloads until a valid release is available.
+On network failures and GitHub 5xx responses, verified release metadata remains available for up to 15 minutes from the last success. Requests can retry after 30 seconds. Invalid releases, access failures and withdrawals clear the cache.
 
 Publish a stable tag such as v1.1.0 with one signed UniqueStream-direct-16.apk
 where 16 is the increasing Android versionCode and 1.1.0 is the exact versionName.

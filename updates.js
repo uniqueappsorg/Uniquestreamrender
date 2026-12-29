@@ -22,7 +22,7 @@ function parseRelease(row) {
 }
 
 function mount({app,adminAuth,auth,rateLimit,token=process.env.UPDATE_GITHUB_TOKEN,request=fetch,
-    timers=globalThis}) {
+    timers=globalThis,now=Date.now}) {
   token = (token || '').trim().replace(/^UPDATE_GITHUB_TOKEN\s*=\s*/i,'')
     .replace(/^(['"])(.*)\1$/, '$2').trim().replace(/^(Bearer|token)\s+/i,'').trim();
   let cached, checked=0, pending, failure='', retryAfter=0, reason='';
@@ -31,23 +31,28 @@ function mount({app,adminAuth,auth,rateLimit,token=process.env.UPDATE_GITHUB_TOK
   function schedule() {
     if (!token) return;
     timers.clearTimeout(timer);
-    nextSync = Date.now()+ttl;
+    nextSync = now()+ttl;
     timer = timers.setTimeout(()=>sync(true),ttl);
     timer.unref();
   }
-  function unavailable(code, message) {
-    cached = null;
-    checked = 0;
+  function fallback() {
+    return cached && now()-checked < 3*ttl ? cached : null;
+  }
+  function unavailable(code, message, temporary=false) {
+    if (!temporary || !fallback()) {
+      cached = null;
+      checked = 0;
+    }
     reason = code;
     failure = message;
-    retryAfter = Date.now()+30000;
-    return null;
+    retryAfter = now()+30000;
+    return fallback();
   }
   const headers = accept => ({Accept:accept,Authorization:'Bearer '+token,'User-Agent':'UniqueStream-Updates'});
   function sync(force=false) {
     if (pending) return pending;
-    if (!force && Date.now()<retryAfter) return Promise.resolve(null);
-    if (!force && checked && Date.now()-checked < ttl) return Promise.resolve(cached);
+    if (!force && now()<retryAfter) return Promise.resolve(fallback());
+    if (!force && !failure && checked && now()-checked < ttl) return Promise.resolve(cached);
     pending = (async()=>{
       try {
         if (!token) return unavailable('feed_unavailable',
@@ -67,7 +72,7 @@ function mount({app,adminAuth,auth,rateLimit,token=process.env.UPDATE_GITHUB_TOK
           if (status===403 || status===404) return unavailable(status===403?'feed_denied':'release_not_visible',
             'GitHub '+status+' · '+(status===403?'Release access denied.':'No visible stable release.')+
             ' Check that the token selects uniqueappsorg/UniqueStream (not Uniquestreamrender) with Contents: Read-only, and that a stable release is published.');
-          return unavailable('feed_unreachable','GitHub HTTP '+status+' · Release lookup failed. Retry shortly.');
+          return unavailable('feed_unreachable','GitHub HTTP '+status+' · Release lookup failed. Retry shortly.', status>=500);
         }
         const row = await response.json();
         try {
@@ -77,13 +82,13 @@ function mount({app,adminAuth,auth,rateLimit,token=process.env.UPDATE_GITHUB_TOK
             'Expected a published stable tag such as v1.1.0.' :
             'Expected exactly one uploaded UniqueStream-direct-CODE.apk with SHA-256, up to 256 MiB.');
         }
-        checked = Date.now();
+        checked = now();
         retryAfter = 0;
         reason = failure = '';
         return cached;
       } catch (error) {
         return unavailable('feed_unreachable',error.name==='TimeoutError' ?
-          'GitHub release request timed out. Retry sync.' : 'Cannot read GitHub response. Check Render connectivity and retry.');
+          'GitHub release request timed out. Retry sync.' : 'Cannot read GitHub response. Check Render connectivity and retry.',error.name!=='SyntaxError');
       }
     })().finally(()=>{ pending=null; schedule(); });
     return pending;
@@ -104,6 +109,8 @@ function mount({app,adminAuth,auth,rateLimit,token=process.env.UPDATE_GITHUB_TOK
   });
   app.get('/api/updates/:code/apk',auth,rateLimit(6,60000,true),async (req,res)=>{
     const current = await sync();
+    // A cached release can supply notes but cannot authorize an APK after a failed check.
+    if (failure) return res.sendStatus(503);
     if (!current || req.params.code !== String(current.release.code)) return res.sendStatus(404);
     const size = current.release.bytes;
     const raw = req.get('Range');

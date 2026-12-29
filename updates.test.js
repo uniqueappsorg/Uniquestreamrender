@@ -11,10 +11,10 @@ test('only stable, unambiguous direct APK with a digest',()=>{
     assert.throws(()=>parseRelease({...row,...bad}));
   }
 });
-async function setup(t,request,token='test') {
+async function setup(t,request,token='test',now=Date.now) {
   const app=express();
   const gate=(req,res,next)=>req.get('Authorization')==='Bearer local'?next():res.sendStatus(401);
-  mount({app,auth:gate,adminAuth:gate,rateLimit:()=>((_q,_s,n)=>n()),token,request});
+  mount({app,auth:gate,adminAuth:gate,rateLimit:()=>((_q,_s,n)=>n()),token,request,now});
   const s=app.listen(0,'127.0.0.1');
   await require('node:events').once(s,'listening');
   t.after(()=>s.close());
@@ -134,4 +134,29 @@ test('auto-sync warms cache, refreshes without a dashboard and recovers after fa
   assert.ok(next.nextSync>Date.now());
   assert.equal(calls,3);
   assert.equal(tasks.size,1);
+});
+
+test('temporary failure retains bounded metadata only, retries, and rejects withdrawals', async t=>{
+  let time=1000, status=200;
+  const get=await setup(t,async()=>status===200 ? Response.json(row) : new Response(null,{status}),'test',()=>time);
+  const force=()=>get('admin/updates/sync',{...auth,method:'POST'});
+  assert.equal((await get('updates')).status,200);
+  status=502;
+  const stale=await (await force()).json();
+  assert.match(stale.error,/502/);
+  assert.equal(stale.release.code,16);
+  assert.equal((await get('updates/16/apk',auth)).status,503);
+  status=200;
+  time+=31000;
+  assert.equal((await (await get('admin/updates',auth)).json()).error,'');
+  status=503;
+  time+=899999;
+  assert.equal((await get('updates')).status,200);
+  time++;
+  assert.equal((await get('updates')).status,503);
+  status=200;
+  await force();
+  status=404;
+  await force();
+  assert.equal((await get('updates')).status,503);
 });
