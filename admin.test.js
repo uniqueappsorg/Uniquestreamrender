@@ -57,7 +57,29 @@ test('admin controls, shared budget and open rooms', {timeout: 15000}, async t =
     assert.equal(res.status, expected, JSON.stringify(json));
     return json;
   };
-  const {token} = await call('auth/guest', '', {});
+  const db = new (require('better-sqlite3'))(path.join(cwd,'test.db'));
+  t.after(() => db.close());
+  function existing(id, google) {
+    const token = randomBytes(24).toString('hex');
+    db.prepare('INSERT INTO users(id,name,google_sub,avatar,created_at) VALUES(?,?,?,?,?)').run(id,id,google,'https://lh3.googleusercontent.com/test',Date.now());
+    db.prepare('INSERT INTO sessions(token,user_id,created_at) VALUES (?,?,?)').run(token,id,Date.now());
+    return {user:{id},token};
+  }
+  await call('auth/guest','',{},403);
+  const {token}=existing('owner','owner-google');
+  const other=existing('legacy',null);
+  await call('rooms',other.token,{},403);
+  await call('admin/resources',token,undefined,401);
+  const metrics=await call('admin/resources');
+  assert.equal(metrics.storage.mode,'SQLite');
+  assert.equal(metrics.voice.configured,false);
+  const expired=existing('expired','inactive');
+  db.prepare('UPDATE sessions SET created_at=1 WHERE token=?').run(expired.token);
+  await call('account',expired.token,undefined,401);
+  db.prepare('UPDATE sessions SET created_at=? WHERE token=?').run(Date.now()-7200000,token);
+  await call('account',token);
+  assert.ok(db.prepare('SELECT last_active_at FROM sessions WHERE token=?').get(token).last_active_at);
+
   await call('admin/state', token, undefined, 401);
   await call('admin/usage',token,undefined,401);
   const at=Date.now();
@@ -122,16 +144,33 @@ test('admin controls, shared budget and open rooms', {timeout: 15000}, async t =
   const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`, {headers: {Authorization:'Bearer ' + token}});
   await once(ws, 'open');
   const event = type => new Promise(resolve => ws.on('message', m => {
-    if (JSON.parse(m).t === type) resolve();
+    if (JSON.parse(m).t === type) resolve(JSON.parse(m));
   }));
   const joined = event('joined');
-  ws.send(JSON.stringify({t:'join', room:code}));
-  await joined;
+  const history = 'rooms/'+code+'/messages';
+  await call(history,token,undefined,403);
+  ws.send(JSON.stringify({t:'join', room:code,avatarVersions:true}));
+  const member=(await joined).you;
+  assert.equal(member.avatar,undefined);
+  assert.equal(member.avatarVersion.length,64);
+  const photo=await call('rooms/'+code+'/avatar/owner',token);
+  assert.equal(photo.version,member.avatarVersion);
+  const chat=event('chat');
+  ws.send(JSON.stringify({t:'chat',text:'Hello'}));
+  await chat;
+  assert.equal((await call(history,token)).length,1);
+  const outsider=existing('outside','outside-google');
+  await call(history,outsider.token,undefined,403);
+  await call('rooms/'+code+'/avatar/owner',outsider.token,undefined,403);
+
   assert.equal((await call('admin/state')).rooms[0].members, 1);
   await call('admin/rooms/' + code + '/close', token, {}, 401);
   const closed = event('room_closed');
   await call('admin/rooms/' + code + '/close', password, {});
   await closed;
+  await call(history,token,undefined,403);
+  assert.equal(db.prepare('SELECT count(*) n FROM messages WHERE room_code=?').get(code).n,0);
+  assert.equal(db.prepare('SELECT count(*) n FROM rooms WHERE code=?').get(code).n,0);
   assert.equal((await call('admin/state')).rooms.length, 0);
   await call('rooms/' + code, token, undefined, 404);
 
@@ -149,8 +188,6 @@ test('admin controls, shared budget and open rooms', {timeout: 15000}, async t =
   for(const file of ['/assets/mark.svg','/admin/app.jsx']){
     assert.equal((await fetch(origin+file)).status,404,file);
   }
-  const db = new (require('better-sqlite3'))(path.join(cwd,'test.db'));
-  t.after(() => db.close());
   db.prepare('UPDATE youtube_quota_usage SET units=80').run();
   assert.equal(await reserve("subscriber_names"), false);
   assert.equal(await reserve('subscriber_poll'), false);
@@ -176,7 +213,7 @@ test('admin controls, shared budget and open rooms', {timeout: 15000}, async t =
   const oldReport={...snapshot,seq:4,state:'ended',methods:{'liveChatMessages.delete':[3,0,120,0,3,0,0,0,0,0,0,0,0,0,0]}};
   await call('youtube/usage',token,oldReport);
   assert.equal((await call('admin/usage')).units,60);
-  const other = await call('auth/guest', '', {});
+
   const account = await call('account', token);
   const remove = (key, id) => fetch(origin + '/api/account', {
     method:'DELETE', headers:{ Authorization:'Bearer ' + key, 'Content-Type':'application/json' },
@@ -189,7 +226,7 @@ test('admin controls, shared budget and open rooms', {timeout: 15000}, async t =
   assert.equal(db.prepare("SELECT is_public FROM rooms WHERE code=?").get(owned.code).is_public, 0);
   // Simulate a legacy room marked public before the private-only rollout.
   db.prepare("UPDATE rooms SET is_public=1 WHERE code=?").run(owned.code);
-  assert.deepEqual(await call("rooms",other.token), []);
+  await call('rooms',other.token,undefined,403);
   assert.equal((await call("rooms/mine",token)).find(r => r.code === owned.code).isPublic, false);
   assert.deepEqual(await call('rooms',token), []);
   assert.ok((await call('rooms/mine',token)).some(r => r.code === owned.code));
@@ -204,7 +241,7 @@ test('admin controls, shared budget and open rooms', {timeout: 15000}, async t =
   assert.equal(db.prepare('SELECT count(*) AS n FROM rooms WHERE host_id=?').get(account.id).n,0);
   assert.deepEqual(db.prepare('SELECT text FROM messages').all(), [{text:'Unrelated'}]);
   await call('account',token,undefined,401);
-  await call('rooms/' + owned.code,other.token,undefined,404);
+  await call('rooms/' + owned.code,other.token,undefined,403);
   assert.equal((await call('account',other.token)).id,other.user.id);
 
   await call('youtube/oauth/start', other.token, {}, 403);
@@ -217,7 +254,7 @@ test('admin controls, shared budget and open rooms', {timeout: 15000}, async t =
   assert.equal(second.user.id,profile.user.id);
   assert.equal((await remove(profile.token, profile.user.id)).status,200);
   await call('account',second.token,undefined,401);
-  const guest = await call('auth/guest','',{});
+  const guest = existing('legacy2',null);
   const logout = await fetch(origin + '/api/session', {
     method:'DELETE', headers:{Authorization:'Bearer ' + guest.token}
   });

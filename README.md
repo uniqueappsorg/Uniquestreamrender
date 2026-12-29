@@ -21,7 +21,7 @@ Before rolling out the Android build, set `GOOGLE_ANDROID_CLIENT_IDS` to a comma
 list of the allowed Android OAuth client IDs, including the Play App Signing client.
 Keep the web client in `GOOGLE_CLIENT_ID`. Verify the registered signing fingerprints,
 authorized domain, exact HTTPS callback and consent screen in Google Cloud. Test profile
-sign-in first, then connect YouTube. Guest sessions can use Talk Rooms. A legacy guest
+sign-in first, then connect YouTube. Talk Rooms require a verified Google session. A legacy guest
 with a linked YouTube channel must disconnect it before changing to a Google profile.
 Expired sessions require a new sign-in.
 
@@ -63,7 +63,7 @@ secret and `YOUTUBE_TOKEN_ENCRYPTION_KEY` must stay on the server. The OAuth cal
 AES-256-GCM encrypted refresh token; `/api/youtube/oauth/access-token` returns short-lived access
 tokens to an authenticated app session. LiveKit signing credentials also stay server-side.
 
-REST: `POST /api/auth/guest`, `POST /api/auth/google`, `POST /api/youtube/oauth/start`,
+REST: `POST /api/auth/google`, `POST /api/youtube/oauth/start`,
 `GET /api/youtube/oauth/callback`, `GET /api/youtube/oauth/status`,
 `POST /api/youtube/oauth/access-token`, `POST /api/livekit/token`, `GET/POST /api/rooms`,
 `GET /api/rooms/:code`, `GET /api/rooms/:code/messages`, `DELETE /api/rooms/:code`, `GET /health`.
@@ -101,7 +101,7 @@ smoke test using a temporary database.
   interrupted calls, network failures and retries can create differences.
   Keep headroom and compare with Google Cloud. A new database day begins at midnight
   America/Los_Angeles, including daylight saving changes. Prior days remain in storage.
-- Open rooms include empty and private rooms. Close marks the room closed, notifies and
+- Open rooms include empty and private rooms. Close atomically deletes the room and its messages, then notifies and
   disconnects current sockets, then requests LiveKit room deletion when configured.
   Existing issued LiveKit access tokens cannot be revoked by this operation on all hosts.
   A warning indicates unconfirmed voice disconnection. Use one server instance for
@@ -171,3 +171,27 @@ token to stop future reads, and remove a release to withdraw it, then force sync
 
 Google Play distribution is separate. Submit the Play bundle in Play Console.
 Use the same version code across channels when the notes apply to both.
+
+## Build 37 deployment
+
+Deploy the server before the client. Use a single instance. Startup migrates session
+activity, creates the chat history index, purges previously closed rooms with their
+messages and removes expired sessions. Valid legacy sessions receive a 30-day grace
+period. Activity writes are coalesced hourly. The expiry sweep runs every six hours.
+History and avatar reads require the same authenticated session as the connected
+member. Build 37 opts into compact avatar versions. Older Google clients receive
+the full avatar in membership events.
+
+Open /admin#resources. Storage counts are cached for 60 seconds. Set NEON_STORAGE_BYTES
+to the capacity of your plan (default 1000000000). The database footprint is not a
+provider invoice. Cleanup counters restart with the process.
+
+Use LIVEKIT_URL, LIVEKIT_API_KEY, LIVEKIT_API_SECRET and optionally
+LIVEKIT_MONTHLY_MINUTES (default 5000). Configure the LiveKit webhook for
+https://uniquestreamrender.onrender.com/api/livekit/events using the same API key.
+Signed participant_joined and participant_left events give the best coverage.
+The server also checks the project room roster during voice activity. Use a dedicated
+project. Resources shows estimated UTC calendar month minutes, rounded up per connection.
+Missed events, short sessions, downtime and sessions before rollout can affect totals.
+It does not enforce a quota or change routing. Voice interval rows retain only participant
+SIDs and timestamps and are pruned daily after 62 days.

@@ -1,3 +1,4 @@
+import Resources from "./Resources";
 import Updates from "./Updates";
 import Usage from "./Usage";
 import React from 'react';
@@ -78,7 +79,7 @@ function AdminApp() {
 
   const [pwInput, setPwInput] = useState('');
   const [authed, setAuthed] = useState(false);
-  const [tab, setTab] = useState(()=>['youtube','talk','rooms','updates'].includes(location.hash.slice(1))?location.hash.slice(1):'overview');
+  const [tab, setTab] = useState(()=>['youtube','talk','rooms','updates','resources'].includes(location.hash.slice(1))?location.hash.slice(1):'overview');
   const [state, setState] = useState(null);
   const [draft, setDraft] = useState(null);
   const [dirty, setDirty] = useState(false);
@@ -248,12 +249,13 @@ function AdminApp() {
     { id: 'overview', label: 'Overview' },
     { id: 'youtube', label: 'YouTube' },
     { id: 'updates', label: 'Updates' },
+    { id: 'resources', label: 'Resources' },
     { id: 'talk', label: 'Talk Rooms' },
     { id: 'rooms', label: `Open (${state?.rooms?.length || 0})` },
   ];
 
   return (
-    <div className="min-h-screen bg-[#050810] text-[#E2E8F0] pb-24 lg:pb-8">
+    <div className="min-h-screen bg-[#050810] text-[#E2E8F0] pb-28 lg:pb-8">
       {/* Top Sticky Header */}
       <header className="sticky top-0 z-30 bg-[#080D18]/90 backdrop-blur-xl border-b border-slate-400/15">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 topline flex items-center justify-between gap-3">
@@ -344,6 +346,7 @@ function AdminApp() {
           )}
 
           {tab === "updates" && <Updates api={api} paused={paused}/>}
+          {tab === "resources" && <Resources api={api} paused={paused}/>}
           {/* Top Telemetry Cards */}
           {(tab === 'overview' || tab === 'youtube') && (
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
@@ -619,7 +622,7 @@ function AdminApp() {
 
       {/* Mobile Bottom Navigation Bar */}
       <nav className="lg:hidden fixed bottom-0 inset-x-0 z-40 bg-[#0B1220]/95 backdrop-blur-xl border-t border-slate-400/15 px-2 py-1.5">
-        <div className="grid grid-cols-5 gap-1">
+        <div className="grid grid-cols-3 sm:grid-cols-6 gap-1">
           {navItems.map((item) => (
             <button
               key={item.id}

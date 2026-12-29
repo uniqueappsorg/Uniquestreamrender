@@ -36,7 +36,7 @@ test('shared IP, SQLite and local HTTP, synthetic authenticated streamers',{time
   const db=require('better-sqlite3')(path.join(cwd,'test.db'));
   t.after(()=>db.close());
   const user=db.prepare('INSERT INTO users(id,name,created_at) VALUES(?,?,?)');
-  const session=db.prepare('INSERT INTO sessions VALUES(?,?,?)');
+  const session=db.prepare('INSERT INTO sessions(token,user_id,created_at) VALUES(?,?,?)');
   db.transaction(()=>{
     for(let i=0;i<1000;i++){
       user.run('u'+i,'test',Date.now());

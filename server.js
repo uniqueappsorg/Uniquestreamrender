@@ -132,18 +132,20 @@ CREATE TABLE IF NOT EXISTS app_config (
 );
 CREATE INDEX IF NOT EXISTS idx_messages_room ON messages(room_code, id);
   `);
+  if (!db.pragma('table_info(sessions)').some(c => c.name === 'last_active_at'))
+    db.exec('ALTER TABLE sessions ADD COLUMN last_active_at INTEGER');
+  db.exec('CREATE INDEX IF NOT EXISTS session_activity ON sessions(last_active_at)');
   q = {
   userById: db.prepare('SELECT * FROM users WHERE id = ?'),
   userByGoogle: db.prepare('SELECT * FROM users WHERE google_sub = ?'),
   insertUser: db.prepare('INSERT INTO users (id, name, email, google_sub, avatar, created_at) VALUES (?,?,?,?,?,?)'),
   updateUser: db.prepare('UPDATE users SET name = ?, avatar = COALESCE(?, avatar), email = COALESCE(?, email) WHERE id = ?'),
   updateProfile: db.prepare('UPDATE users SET name = ?, avatar = ? WHERE id = ?'),
-  insertSession: db.prepare('INSERT INTO sessions (token, user_id, created_at) VALUES (?,?,?)'),
-  sessionUser: db.prepare('SELECT u.*, s.created_at AS session_created_at FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token = ?'),
+  insertSession: db.prepare('INSERT INTO sessions (token, user_id, created_at,last_active_at) VALUES (?,?,?,?)'),
+  sessionUser: db.prepare('SELECT u.*, COALESCE(s.last_active_at,s.created_at) AS session_created_at FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token = ?'),
   insertRoom: db.prepare('INSERT INTO rooms (code, name, topic, host_id, is_public, open_mic, max_members, created_at) VALUES (?,?,?,?,?,?,?,?)'),
   roomByCode: db.prepare('SELECT * FROM rooms WHERE code = ? AND closed_at IS NULL'),
   ownedRooms: db.prepare('SELECT * FROM rooms WHERE host_id = ? AND closed_at IS NULL ORDER BY created_at DESC LIMIT 50'),
-  closeRoom: db.prepare('UPDATE rooms SET closed_at = ? WHERE code = ?'),
   setLocked: db.prepare('UPDATE rooms SET locked = ? WHERE code = ?'),
   insertMsg: db.prepare('INSERT INTO messages (room_code, user_id, name, text, ts) VALUES (?,?,?,?,?)'),
     recentMsgs: db.prepare('SELECT * FROM (SELECT * FROM messages WHERE room_code = ? ORDER BY id DESC LIMIT ?) ORDER BY id ASC'),
@@ -179,6 +181,8 @@ if (neonSql) {
     await neonSql.query(`CREATE TABLE IF NOT EXISTS talk_sessions (
       token TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES talk_users(id), created_at BIGINT NOT NULL
     )`);
+    await neonSql.query('ALTER TABLE talk_sessions ADD COLUMN IF NOT EXISTS last_active_at BIGINT');
+    await neonSql.query('CREATE INDEX IF NOT EXISTS talk_sessions_activity ON talk_sessions(last_active_at)');
     await neonSql.query(`CREATE TABLE IF NOT EXISTS youtube_quota_usage (
       quota_day TEXT PRIMARY KEY, units INTEGER NOT NULL
     )`);
@@ -192,6 +196,7 @@ if (neonSql) {
     id BIGSERIAL PRIMARY KEY, room_code TEXT NOT NULL, user_id TEXT NOT NULL,
     name TEXT NOT NULL, text TEXT NOT NULL, ts BIGINT NOT NULL
     )`);
+    await neonSql.query('CREATE INDEX IF NOT EXISTS talk_messages_room_id ON talk_messages(room_code,id)');
     await neonSql.query(`CREATE TABLE IF NOT EXISTS youtube_credentials (
       user_id TEXT PRIMARY KEY REFERENCES talk_users(id), refresh_token TEXT NOT NULL, updated_at BIGINT NOT NULL
     )`);
@@ -315,12 +320,64 @@ async function saveUser(user) {
   return q.userById.get(user.id);
 }
 async function sessionUser(token) {
-  const validAfter = now() - SESSION_MAX_AGE_MS;
-  if (neonSql) { await neonReady; return (await neonSql.query(
-    'SELECT u.* FROM talk_sessions s JOIN talk_users u ON u.id=s.user_id WHERE s.token=$1 AND s.created_at >= $2', [token, validAfter]
-  ))[0] || null; }
-  const row = q.sessionUser.get(token) || null;
-  return row && row.session_created_at >= validAfter ? row : null;
+  const time = now();
+  const validAfter = time - SESSION_MAX_AGE_MS;
+  await neonReady;
+  const row = neonSql ? (await neonSql.query(
+    `SELECT u.*,COALESCE(s.last_active_at,s.created_at) AS session_created_at
+     FROM talk_sessions s JOIN talk_users u ON u.id=s.user_id WHERE s.token=$1`, [token]
+  ))[0] : q.sessionUser.get(token);
+  if (!row || Number(row.session_created_at) < validAfter) return null;
+  // Bound write volume during chat polling. Touch only a session that still exists.
+  if (Number(row.session_created_at) <= time - 3600000) {
+    if (neonSql) await neonSql.query('UPDATE talk_sessions SET last_active_at=$1 WHERE token=$2 AND COALESCE(last_active_at,created_at)<=$3',[time,token,time-3600000]);
+    else db.prepare('UPDATE sessions SET last_active_at=? WHERE token=?').run(time, token);
+  }
+  return row;
+}
+
+const cleanup = { rooms:0, messages:0, sessions:0, last:0 };
+async function purgeClosed(code) {
+  // Lock the same room row as chat inserts. No late insert can survive the commit.
+  let rooms, messages;
+  if (neonSql) {
+    const client = await neonSql.pool.connect();
+    try {
+      await client.query('BEGIN');
+      const matched = await client.query('SELECT code FROM talk_rooms WHERE ' +
+        (code ? 'code=$1' : 'closed_at IS NOT NULL') + ' FOR UPDATE', code ? [code] : []);
+      const codes = matched.rows.map(r => r.code);
+      rooms = codes.length;
+      messages = 0;
+      if (rooms) {
+        messages = (await client.query('DELETE FROM talk_messages WHERE room_code=ANY($1::text[])',[codes])).rowCount;
+        await client.query('DELETE FROM talk_rooms WHERE code=ANY($1::text[])',[codes]);
+      }
+      await client.query('COMMIT');
+    } catch (e) { await client.query('ROLLBACK'); throw e; }
+    finally { client.release(); }
+  } else db.transaction(() => {
+    const where = code ? 'code=?' : 'closed_at IS NOT NULL';
+    const args = code ? [code] : [];
+    messages = db.prepare('DELETE FROM messages WHERE room_code IN (SELECT code FROM rooms WHERE '+where+')').run(...args).changes;
+    rooms = db.prepare('DELETE FROM rooms WHERE '+where).run(...args).changes;
+  })();
+  cleanup.rooms += rooms;
+  cleanup.messages += messages;
+  cleanup.last = now();
+}
+
+async function maintainSessions(migrate=false) {
+  const time = now(), cutoff = time - SESSION_MAX_AGE_MS;
+  // Give currently valid legacy sessions a full activity window without reviving expired tokens.
+  if (neonSql) {
+    if (migrate) await neonSql.query('UPDATE talk_sessions SET last_active_at=$1 WHERE last_active_at IS NULL AND created_at >= $2',[time,cutoff]);
+    cleanup.sessions += (await neonSql.pool.query('DELETE FROM talk_sessions WHERE COALESCE(last_active_at,created_at)<$1',[cutoff])).rowCount;
+  } else {
+    if (migrate) db.prepare('UPDATE sessions SET last_active_at=? WHERE last_active_at IS NULL AND created_at>=?').run(time,cutoff);
+    cleanup.sessions += db.prepare('DELETE FROM sessions WHERE COALESCE(last_active_at,created_at)<?').run(cutoff).changes;
+  }
+  cleanup.last = time;
 }
 
 const pacificDate = new Intl.DateTimeFormat('en-CA', {
@@ -421,32 +478,32 @@ async function insertRoomRecord(room) {
 async function updateRoom(code, column, value) {
   if (neonSql) {
     await neonReady;
-    if (column === 'closed_at') await neonSql.query('UPDATE talk_rooms SET closed_at=$1 WHERE code=$2', [value, code]);
-    else if (column === 'locked') await neonSql.query('UPDATE talk_rooms SET locked=$1 WHERE code=$2', [!!value, code]);
+    if (column === 'locked') await neonSql.query('UPDATE talk_rooms SET locked=$1 WHERE code=$2', [!!value, code]);
     else if (column === 'host_id') await neonSql.query('UPDATE talk_rooms SET host_id=$1 WHERE code=$2', [value, code]);
     return;
   }
-  if (column === 'closed_at') q.closeRoom.run(value, code);
-  else if (column === 'locked') q.setLocked.run(value ? 1 : 0, code);
+  if (column === 'locked') q.setLocked.run(value ? 1 : 0, code);
   else if (column === 'host_id') db.prepare('UPDATE rooms SET host_id = ? WHERE code = ?').run(value, code);
 }
 
 async function persistSession(token, userId, createdAt) {
   if (neonSql) {
     await neonReady;
-    await neonSql.query('INSERT INTO talk_sessions (token,user_id,created_at) VALUES ($1,$2,$3)', [token, userId, createdAt]);
-  } else q.insertSession.run(token, userId, createdAt);
+    await neonSql.query('INSERT INTO talk_sessions (token,user_id,created_at,last_active_at) VALUES ($1,$2,$3,$3)', [token, userId, createdAt]);
+  } else q.insertSession.run(token, userId, createdAt, createdAt);
 }
 
 async function insertMessage(code, user, text, ts) {
   if (neonSql) {
     await neonReady;
     const rows = await neonSql.query(
-      'INSERT INTO talk_messages (room_code,user_id,name,text,ts) VALUES ($1,$2,$3,$4,$5) RETURNING id',
+      'INSERT INTO talk_messages (room_code,user_id,name,text,ts) SELECT code,$2,$3,$4,$5 FROM talk_rooms WHERE code=$1 AND closed_at IS NULL FOR KEY SHARE RETURNING id',
       [code, user.id, user.name, text, ts]
     );
+    if (!rows.length) throw Error("Room closed");
     return Number(rows[0].id);
   }
+  if (!q.roomByCode.get(code)) throw Error("Room closed");
   return Number(q.insertMsg.run(code, user.id, user.name, text, ts).lastInsertRowid);
 }
 
@@ -466,16 +523,20 @@ function roomDto(r) {
     maxMembers: r.max_members, members: lr ? lr.members.size : 0, createdAt: r.created_at,
   };
 }
-const memberDto = (m) => ({
-  id: m.user.id, uid: m.uid, name: m.user.name, avatar: m.user.avatar || '',
+function avatarVersion(avatar) {
+  return avatar ? crypto.createHash('sha256').update(avatar).digest('hex') : '';
+}
+function avatarFields(user, compact) {
+  return compact ? {avatarVersion:avatarVersion(user.avatar)} : {avatar:user.avatar || ''};
+}
+const memberDto = (m, compact) => ({
+  id: m.user.id, uid: m.uid, name: m.user.name, ...avatarFields(m.user, compact),
   role: m.role, muted: m.muted, hostMuted: !!m.hostMuted, hand: m.hand,
 });
 
 // ---------------------------------------------------------------- REST
 const app = express();
 app.set('trust proxy', 1);
-// A small compressed JPEG guest avatar is sent inline to keep room identity independent
-// of third-party image hosting. Bound it tightly to avoid turning this into an upload API.
 app.use(express.json({ limit: '128kb' }));
 const httpRateBuckets = new Map();
 function rateLimit(max, windowMs, byAccount=false) {
@@ -584,6 +645,8 @@ function adminAuth(req,res,next) {
   next();
 }
 
+const monitor = require('./monitor').mount({app, adminAuth, db, pg:neonSql, cleanup,
+  url:LIVEKIT_URL, key:LIVEKIT_API_KEY, secret:LIVEKIT_API_SECRET});
 require("./updates").mount({app,adminAuth,auth,rateLimit});
 const usage = require("./usage");
 const eraseUsage = usage.mount({app,db,pg:neonSql,ready:neonReady,auth,adminAuth,rateLimit,day:pacificQuotaDay});
@@ -752,31 +815,23 @@ app.delete('/api/account', rateLimit(10, 60000), auth, async (req, res) => {
   } catch { res.status(503).json({ error: 'Deletion could not be confirmed. Retry or contact support.' }); }
 });
 
+function googleOnly(req,res,next) {
+  if (!req.user.google_sub) return res.status(403).json({error:'Sign in with Google to use TalkRoom'});
+  next();
+}
+
 // Keep the Talk Room identity aligned with the editable in-app Google profile name.
-app.patch('/api/profile', auth, async (req, res) => {
+app.patch('/api/profile', auth, googleOnly, async (req, res) => {
   try {
     const name = clean(req.body.name, 32);
     if (!name) return res.status(400).json({ error: 'display name required' });
     const avatar = req.body.avatar === undefined ? (req.user.avatar || '') : String(req.body.avatar || '').trim();
-    if (avatar) {
-      if (avatar.startsWith('data:image/jpeg;base64,')) {
-        const data = avatar.slice('data:image/jpeg;base64,'.length);
-        if (avatar.length > 90 * 1024 || !/^[A-Za-z0-9+/]+={0,2}$/.test(data)) {
-          return res.status(400).json({ error: 'invalid or oversized profile image' });
-        }
-        const bytes = Buffer.from(data, 'base64');
-        if (bytes.length > 48 * 1024 || bytes.length < 4 || bytes[0] !== 0xff || bytes[1] !== 0xd8 ||
-            bytes[bytes.length - 2] !== 0xff || bytes[bytes.length - 1] !== 0xd9) {
-          return res.status(400).json({ error: 'profile photo must be a small JPEG image' });
-        }
-      } else {
-        let parsed;
-        try { parsed = new URL(avatar); } catch (_) { return res.status(400).json({ error: 'invalid profile image URL' }); }
-        if (parsed.protocol !== 'https:' || !(parsed.hostname === 'googleusercontent.com' || parsed.hostname.endsWith('.googleusercontent.com'))) {
-          return res.status(400).json({ error: 'profile image must be served by Google' });
-        }
-      }
+    if (avatar !== (req.user.avatar || '')) {
+      // Only the verified Google sign-in flow can change the photo.
+      return res.status(400).json({error:'Refresh your Google profile first'});
     }
+    if (name === req.user.name && avatar === (req.user.avatar || ''))
+      return res.json({user:publicUser(req.user)});
     let updated;
     if (neonSql) {
       await neonReady;
@@ -794,7 +849,8 @@ app.patch('/api/profile', auth, async (req, res) => {
       const member = liveRoomState.members.get(updated.id);
       if (!member) continue;
       member.user = updated;
-      broadcast(code, { t: 'member_update', id: updated.id, name, avatar: updated.avatar || '' });
+      for (const {ws} of liveRoomState.members.values())
+        send(ws, {t:'member_update',id:updated.id,name,...avatarFields(updated,ws?.compact)});
     }
     res.json({ user: publicUser(updated) });
   } catch (error) {
@@ -805,7 +861,7 @@ app.patch('/api/profile', auth, async (req, res) => {
 
 // Production LiveKit token endpoint. API secrets never leave this backend. Tokens are short-lived
 // and publish microphone audio only; camera publishing is intentionally not granted.
-app.post('/api/livekit/token', auth, async (req, res) => {
+app.post('/api/livekit/token', auth, googleOnly, async (req, res) => {
   try {
     if (!LIVEKIT_URL || !LIVEKIT_API_KEY || !LIVEKIT_API_SECRET) {
       return res.status(503).json({ error: 'LiveKit is not configured on the server' });
@@ -816,7 +872,7 @@ app.post('/api/livekit/token', auth, async (req, res) => {
     const record = await roomByCode(roomCode);
     if (!record) return res.status(404).json({ error: 'room not found' });
     const member = live.get(roomCode)?.members.get(req.user.id);
-    if (!member) return res.status(403).json({ error: 'join the room before requesting voice access' });
+    if (member?.ws?.readyState !== 1 || member.ws.authToken !== req.headers.authorization.slice(7)) return res.status(403).json({ error: 'join the room before requesting voice access' });
     const canPublish = member.role === 'host' || member.role === 'speaker';
     const identity = `u_${req.user.id}`;
     const at = new AccessToken(LIVEKIT_API_KEY, LIVEKIT_API_SECRET, {
@@ -826,6 +882,7 @@ app.post('/api/livekit/token', auth, async (req, res) => {
       room: roomCode, roomJoin: true, canSubscribe: true, canPublish,
       canPublishData: true, ...(canPublish ? { canPublishSources: [TrackSource.MICROPHONE] } : {})
     });
+    monitor.watch();
     res.json({ url: LIVEKIT_URL, token: await at.toJwt(), identity });
   } catch (e) {
     console.error('LiveKit token failed:', e);
@@ -839,15 +896,7 @@ async function startSession(user) {
   return { token, user: publicUser(user) };
 }
 
-app.post('/api/auth/guest', async (req, res) => {
-  const name = clean(req.body.name, 32) || 'Guest';
-  // Guest ownership comes from the random session credential, never a device identifier.
-  const id = 'g_' + crypto.randomBytes(16).toString('hex');
-  try {
-    const user = await saveUser({ id, name, created_at: now() });
-    res.json(await startSession(user));
-  } catch (e) { console.error('guest auth failed:', e); res.status(503).json({ error: 'could not start guest session' }); }
-});
+app.post('/api/auth/guest', (_req,res) => res.status(403).json({error:'Sign in with Google'}));
 
 // Verify a Google OAuth access token by asking Google who it belongs to (no client secret needed).
 app.post('/api/auth/google', async (req, res) => {
@@ -1016,15 +1065,16 @@ app.post('/api/youtube/oauth/access-token', auth, async (req, res) => {
   } catch (e) { console.error('YouTube token refresh failed:', e.message); res.status(503).json({ error: 'Could not refresh YouTube authorization' }); }
 });
 
+app.use('/api/rooms', auth, googleOnly);
 // Old clients expect an array. Never expose an invitation directory.
-app.get('/api/rooms', auth, (_req, res) => res.json([]));
+app.get('/api/rooms', (_req, res) => res.json([]));
 
-app.get('/api/rooms/mine', auth, async (req, res) => {
+app.get('/api/rooms/mine', async (req, res) => {
   try { res.json((await listOwnedRooms(req.user.id)).map(roomDto)); }
   catch (e) { console.error('list owned rooms failed:', e); res.status(503).json({ error: 'room database unavailable' }); }
 });
 
-app.post('/api/rooms', auth, async (req, res) => {
+app.post('/api/rooms', async (req, res) => {
   if (!runtimeConfig.talkRoomsEnabled) return res.status(503).json({ error: 'Talk Rooms are currently paused by admin' });
   const name = clean(req.body.name, 40) || `${req.user.name}'s room`;
   const topic = clean(req.body.topic, 80);
@@ -1043,20 +1093,36 @@ app.post('/api/rooms', auth, async (req, res) => {
   } catch (e) { console.error('create room failed:', e); res.status(503).json({ error: 'could not save room' }); }
 });
 
-app.get('/api/rooms/:code', auth, async (req, res) => {
+app.get('/api/rooms/:code', async (req, res) => {
   const r = await roomByCode(clean(req.params.code, 8).toUpperCase());
   if (!r) return res.status(404).json({ error: 'room not found' });
   res.json(roomDto(r));
 });
 
-app.get('/api/rooms/:code/messages', auth, async (req, res) => {
+function roomMember(req,res,next) {
+  const code = clean(req.params.code,8).toUpperCase();
+  const room = live.get(code);
+  const ws = room?.members.get(req.user.id)?.ws;
+  if (!ws || ws.readyState !== 1 || ws.roomCode !== code ||
+      ws.authToken !== req.headers.authorization.slice(7) || closingRooms.has(code))
+    return res.status(403).json({error:'Active room membership required'});
+  req.activeRoom = room;
+  res.set('Cache-Control','private, no-store');
+  next();
+}
+app.get('/api/rooms/:code/avatar/:id', roomMember, (req,res)=>{
+  const user = req.activeRoom.members.get(req.params.id)?.user;
+  if (!user) return res.status(404).json({error:'Member unavailable'});
+  res.json({avatar:user.avatar || '',version:avatarVersion(user.avatar)});
+});
+app.get('/api/rooms/:code/messages', roomMember, async (req, res) => {
   const code = clean(req.params.code, 8).toUpperCase();
-  const limit = Math.min(parseInt(req.query.limit || '50', 10) || 50, 200);
+  const limit = Math.max(1,Math.min(parseInt(req.query.limit || '50', 10) || 50, 200));
   try { res.json(await listMessages(code, limit)); }
   catch (e) { console.error('room history failed:', e); res.status(503).json({ error: 'room history unavailable' }); }
 });
 
-app.delete('/api/rooms/:code', auth, async (req, res) => {
+app.delete('/api/rooms/:code', async (req, res) => {
   const code = clean(req.params.code, 8).toUpperCase();
   const r = await roomByCode(code);
   if (!r) return res.status(404).json({ error: 'room not found' });
@@ -1080,9 +1146,15 @@ function broadcast(code, obj, exceptUserId) {
     if (m.user.id !== exceptUserId && m.ws?.readyState === 1) m.ws.send(data);
   }
 }
-async function closeRoom(code) {
+const closingRooms = new Map();
+function closeRoom(code) {
+  if (!closingRooms.has(code)) closingRooms.set(code,
+    finishClose(code).finally(()=>closingRooms.delete(code)));
+  return closingRooms.get(code);
+}
+async function finishClose(code) {
+  await purgeClosed(code);
   emptyRoomsSince.delete(code);
-  await updateRoom(code, 'closed_at', now());
   broadcast(code, { t: 'room_closed' });
   const lr = live.get(code);
   if (lr) {
@@ -1130,6 +1202,8 @@ async function handleJoin(ws, msg) {
   const code = clean(msg.room, 8).toUpperCase();
   const r = await roomByCode(code);
   if (!r) return send(ws, { t: 'error', code: 'no_room', message: 'Room not found' });
+  if (closingRooms.has(code) || ws.readyState !== 1 || ws.roomCode) return;
+  ws.compact = msg.avatarVersions === true;
   const lr = liveRoom(code);
   const existing = lr.members.get(ws.user.id);
   const wasGraceDisconnected = !!(existing && existing.disconnectedAt);
@@ -1147,18 +1221,21 @@ async function handleJoin(ws, msg) {
     user: ws.user, uid: lr.nextUid++, muted: false, hostMuted: false, hand: false,
     role: isHost ? 'host' : (r.open_mic ? 'speaker' : 'listener'),
   };
+  member.user = ws.user;
   member.ws = ws;
   member.disconnectedAt = null;
   lr.members.set(ws.user.id, member);
   emptyRoomsSince.delete(code);
   ws.roomCode = code;
   const history = await listMessages(code, 30);
+  if (live.get(code) !== lr || closingRooms.has(code) || member.ws !== ws) return;
   send(ws, {
-    t: 'joined', room: roomDto(r), you: memberDto(member),
-    members: [...lr.members.values()].map(memberDto), history,
+    t: 'joined', room: roomDto(r), you: memberDto(member,ws.compact),
+    members: [...lr.members.values()].map(m=>memberDto(m,ws.compact)), history,
   });
   if (!wasGraceDisconnected) {
-    broadcast(code, { t: 'member_join', member: memberDto(member) }, ws.user.id);
+    for (const peer of lr.members.values()) if (peer !== member)
+      send(peer.ws, {t:'member_join',member:memberDto(member,peer.ws?.compact)});
   }
 }
 
@@ -1222,9 +1299,10 @@ wss.on('connection', async (ws, req) => {
   let user = null;
   try { user = token ? await sessionUser(token) : null; }
   catch (e) { console.error('websocket auth lookup failed:', e); ws.close(1013, 'auth service unavailable'); return; }
-  if (!user) { ws.close(4401, 'unauthorized'); return; }
+  if (!user?.google_sub) { ws.close(4401, 'unauthorized'); return; }
   ws.user = user;
   ws.authToken = token;
+  ws.lastTouch = now();
   ws.isAlive = true;
   ws.roomCode = null;
   ws.chatWindowStartedAt = 0;
@@ -1233,6 +1311,7 @@ wss.on('connection', async (ws, req) => {
 
   ws.on('message', (data, isBinary) => {
     try {
+      if (ws.roomCode && (closingRooms.has(ws.roomCode) || live.get(ws.roomCode)?.members.get(ws.user.id)?.ws !== ws)) return;
       if (isBinary) {
         // voice frame
         const code = ws.roomCode;
@@ -1303,7 +1382,7 @@ wss.on('connection', async (ws, req) => {
   ws.off('message', queueMessage);
   ws.on('close', () => { void leaveRoom(ws, false).catch((e) => console.error('room cleanup failed:', e)); });
   ws.on('error', () => { void leaveRoom(ws, false).catch((e) => console.error('room cleanup failed:', e)); });
-  send(ws, { t: 'hello', user: publicUser(user) });
+  send(ws, { t: 'hello', user: {id:user.id,name:user.name} });
   queuedMessages.forEach(([data, isBinary]) => ws.emit('message', data, isBinary));
 });
 
@@ -1333,13 +1412,17 @@ setInterval(() => {
         continue;
       }
       if (currentTime - emptyAt >= maxEmptyMs) {
-        emptyRoomsSince.delete(code);
         void closeRoom(code).catch((e) => console.error('auto-close empty room failed:', code, e));
       }
     }
   }
   for (const ws of wss.clients) {
     if (!ws.isAlive) { ws.terminate(); continue; }
+    if (ws.authToken && currentTime - ws.lastTouch >= 3600000) {
+      ws.lastTouch = currentTime;
+      sessionUser(ws.authToken).then(user=>{if (!user?.google_sub) ws.close(4401,'expired');})
+        .catch(()=>{ ws.lastTouch = currentTime-3500000; });
+    }
     ws.isAlive = false;
     try { ws.ping(); } catch (_) {}
   }
@@ -1360,6 +1443,11 @@ async function seedEmptyRooms() {
   }
 }
 
-loadRuntimeConfig().then(seedEmptyRooms).finally(() => {
+neonReady.then(async () => {
+  await purgeClosed();
+  await maintainSessions(true);
+  await monitor.init();
+  setInterval(()=>maintainSessions().catch(()=>console.error('Session cleanup failed')), 6*3600000).unref();
+}).then(loadRuntimeConfig).then(seedEmptyRooms).then(() => {
   server.listen(PORT, () => console.log(`UniqueStream Talk server listening on :${PORT}`));
 });
