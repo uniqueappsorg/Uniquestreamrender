@@ -1,3 +1,4 @@
+import Funding from "./Funding";
 import Resources from "./Resources";
 import Updates from "./Updates";
 import Usage from "./Usage";
@@ -79,7 +80,7 @@ function AdminApp() {
 
   const [pwInput, setPwInput] = useState('');
   const [authed, setAuthed] = useState(false);
-  const [tab, setTab] = useState(()=>['youtube','talk','rooms','updates','resources'].includes(location.hash.slice(1))?location.hash.slice(1):'overview');
+  const [tab, setTab] = useState(()=>['funding','youtube','talk','rooms','updates','resources'].includes(location.hash.slice(1))?location.hash.slice(1):'overview');
   const [state, setState] = useState(null);
   const [draft, setDraft] = useState(null);
   const [dirty, setDirty] = useState(false);
@@ -249,16 +250,17 @@ function AdminApp() {
     { id: 'overview', label: 'Overview' },
     { id: 'youtube', label: 'YouTube' },
     { id: 'updates', label: 'Updates' },
+    { id: 'funding', label:'Funding' },
     { id: 'resources', label: 'Resources' },
     { id: 'talk', label: 'Talk Rooms' },
     { id: 'rooms', label: `Open (${state?.rooms?.length || 0})` },
   ];
 
   return (
-    <div className="min-h-screen bg-[#050810] text-[#E2E8F0] pb-28 lg:pb-8">
+    <div className="min-h-screen bg-[#050810] text-[#E2E8F0] pb-36 lg:pb-8">
       {/* Top Sticky Header */}
       <header className="sticky top-0 z-30 bg-[#080D18]/90 backdrop-blur-xl border-b border-slate-400/15">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 topline flex items-center justify-between gap-3">
+        <div className="w-full px-3 lg:px-0 topline flex items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
             <img width="36" src="/admin/mark.svg" alt=""/>
             <div className="min-w-0">
@@ -299,13 +301,13 @@ function AdminApp() {
       </header>
 
       {/* Main Layout: Desktop Left Sidebar + Responsive Content */}
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 pt-5 lg:grid lg:grid-cols-12 lg:gap-6">
-        <aside className="hidden lg:block lg:col-span-3 space-y-2">
+      <div className="w-full px-3 lg:px-0 pt-5 lg:grid lg:grid-cols-12 lg:gap-6">
+        <aside className="hidden lg:block lg:col-span-2 space-y-2">
           <div className="glass-card rounded-2xl p-3 space-y-1.5 sticky top-20">
             {navItems.map((item) => (
               <button
                 key={item.id}
-                aria-current={tab===item.id?"page":undefined} onClick={() => {setTab(item.id);history.replaceState(null,"","#"+item.id);window.scrollTo(0,0)}}
+                aria-current={tab===item.id?"page":undefined} onClick={() => {if(document.getElementById('ledger-editor')&&!confirm('Discard unsaved funding edits?'))return;setTab(item.id);history.replaceState(null,"","#"+item.id);window.scrollTo(0,0)}}
                 className={`w-full text-left px-3.5 py-2.5 rounded-xl text-sm font-medium transition ${
                   tab === item.id
                     ? 'bg-[#2563EB]/20 border border-[#3B82F6]/40 text-[#60A5FA]'
@@ -327,7 +329,7 @@ function AdminApp() {
           </div>
         </aside>
 
-        <main className="lg:col-span-9 min-w-0 space-y-5">
+        <main className="lg:col-span-10 min-w-0 space-y-5">
           <div className="pagehead">
             <div><h1>{navItems.find(x=>x.id===tab).label}</h1><small>{loading?'Refreshing…':'State updated '+updated}</small></div>
             <button onClick={()=>setPaused(!paused)}>{paused?'Resume updates':'Pause updates'}</button>
@@ -345,6 +347,7 @@ function AdminApp() {
             </div>
           )}
 
+          {tab === "funding" && <Funding api={api}/>}
           {tab === "updates" && <Updates api={api} paused={paused}/>}
           {tab === "resources" && <Resources api={api} paused={paused}/>}
           {/* Top Telemetry Cards */}
@@ -379,8 +382,8 @@ function AdminApp() {
           )}
 
           {tab === "youtube" && state?.quota?.day && <Usage key={state.quota.day} today={state.quota.day} api={api} paused={paused} pct={quotaPct}/>}
-          {/* YouTube Controls */}
-          {(tab === 'overview' || tab === 'youtube') && (
+          {tab==='overview' && <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">{navItems.slice(1).map(x=><button key={x.id} className="glass-card rounded-2xl text-left p-5" onClick={()=>{setTab(x.id);history.replaceState(null,'','#'+x.id);window.scrollTo(0,0)}}><strong className="block mb-2">{x.label} ↗</strong><span className="text-sm text-slate-300">{{youtube:'Reports, quota and polling',talk:'Voice and chat controls',rooms:'Manage active rooms',funding:'Supporters, goals and spending',resources:'Database and LiveKit usage',updates:'Releases and distribution'}[x.id]}</span></button>)}</section>}
+          {tab === 'youtube' && (
             <section className="glass-card rounded-2xl p-4 sm:p-5 space-y-4">
               <div>
                 <h2 className="text-base font-bold text-[#F8FAFC]">YouTube Live Polling &amp; Quota</h2>
@@ -447,6 +450,11 @@ function AdminApp() {
                     ? 'Paused. Set 0 to stop name checks without stopping counts.'
                     : `Up to ${Math.ceil(60 / draft.youtubeSubscriberNamesMinutes)} reads per live hour with alerts on. Set 0 to pause.`}
                   onChange={v => updateField('youtubeSubscriberNamesMinutes', v)} />
+                <SliderField label="Delayed subscriber lookback" min={1} max={60} step={1} unit=" min" value={draft.youtubeSubscriberOverlapMinutes} onChange={v=>updateField('youtubeSubscriberOverlapMinutes',v)} hint="Filters the same response. No additional reads."/>
+                <Toggle label="StreamList" subtitle="Server environment must allow streaming. Off uses polling." checked={draft.youtubeStreamListEnabled} onChange={v=>updateField('youtubeStreamListEnabled',v)}/>
+                <SliderField label="StreamList minimum start interval" min={0} max={300} step={1} unit="s" value={draft.youtubeStreamMinimumMs/1000} onChange={v=>updateField('youtubeStreamMinimumMs',v*1000)} hint="0 inherits the chat minimum. Quiet chat and quota limits still apply."/>
+                <SliderField label="Minimum wait after normal disconnect" min={0} max={60} step={1} unit="s" value={draft.youtubeReconnectGapMs/1000} onChange={v=>updateField('youtubeReconnectGapMs',v*1000)} hint="Uses the longer of this gap and remaining pacing delay."/>
+                <SliderField label="Short connection threshold" min={500} max={5000} step={500} unit=" ms" value={draft.youtubeShortStreamMs} onChange={v=>updateField('youtubeShortStreamMs',v)}/>
                 <details className="space-y-2">
                   <summary className="cursor-pointer text-sm">Advanced YouTube timing</summary>
                   <p className="text-xs">YouTube wait times and the chat minimum still apply. Daily quota exhaustion pauses requests until reset.</p>
@@ -508,7 +516,7 @@ function AdminApp() {
           )}
 
           {/* Talk Room Controls */}
-          {(tab === 'overview' || tab === 'talk') && (
+          {tab === 'talk' && (
             <section className="glass-card rounded-2xl p-4 sm:p-5 space-y-4">
               <div>
                 <h2 className="text-base font-bold text-[#F8FAFC]">Talk Rooms &amp; Realtime Controls</h2>
@@ -577,7 +585,7 @@ function AdminApp() {
           )}
 
           {/* Active Live Talk Rooms Moderation */}
-          {(tab === 'overview' || tab === 'rooms') && (
+          {tab === 'rooms' && (
             <section className="glass-card rounded-2xl p-4 sm:p-5 space-y-3">
               <div className="flex items-center justify-between">
                 <div>
@@ -622,11 +630,11 @@ function AdminApp() {
 
       {/* Mobile Bottom Navigation Bar */}
       <nav className="lg:hidden fixed bottom-0 inset-x-0 z-40 bg-[#0B1220]/95 backdrop-blur-xl border-t border-slate-400/15 px-2 py-1.5">
-        <div className="grid grid-cols-3 sm:grid-cols-6 gap-1">
+        <div className="grid grid-cols-4 sm:grid-cols-7 gap-1">
           {navItems.map((item) => (
             <button
               key={item.id}
-              aria-current={tab===item.id?"page":undefined} onClick={() => {setTab(item.id);history.replaceState(null,"","#"+item.id);window.scrollTo(0,0)}}
+              aria-current={tab===item.id?"page":undefined} onClick={() => {if(document.getElementById('ledger-editor')&&!confirm('Discard unsaved funding edits?'))return;setTab(item.id);history.replaceState(null,"","#"+item.id);window.scrollTo(0,0)}}
               className={`py-2 px-1 rounded-xl text-[11px] font-semibold transition ${
                 tab === item.id
                   ? 'bg-[#2563EB]/20 text-[#60A5FA]'

@@ -65,6 +65,24 @@ test('admin controls, shared budget and open rooms', {timeout: 15000}, async t =
     db.prepare('INSERT INTO sessions(token,user_id,created_at) VALUES (?,?,?)').run(token,id,Date.now());
     return {user:{id},token};
   }
+  const saveEntry=body=>fetch(origin+'/api/admin/funding',{method:'PUT',headers:signed,body:JSON.stringify(body)});
+  const ledger=()=>fetch(origin+'/api/funding').then(r=>r.json());
+  const gift={type:'donation',amount:9050,date:'2026-12-01',name:'Donor',note:'private',category:'Server',published:true};
+  assert.equal((await saveEntry({...gift,amount:-1})).status,400);
+  assert.equal((await saveEntry({...gift,date:'2026-02-30'})).status,400);
+  const receipt=await (await saveEntry(gift)).json();
+  assert.deepEqual((await ledger()).entries,[]);
+  const verified={...gift,...receipt,verified:true};
+  assert.equal((await saveEntry(verified)).status,200);
+  assert.equal((await saveEntry(verified)).status,409);
+  const anon=(await ledger()).entries;
+  assert.equal(anon[0].name,'Anonymous');
+  assert.equal(anon[0].note,'');
+  assert.equal((await saveEntry({...verified,rev:2,consent:true})).status,200);
+  assert.equal((await ledger()).entries[0].name,'Donor');
+  assert.equal((await saveEntry({...verified,rev:3,archived:true})).status,200);
+  assert.equal((await ledger()).entries.length,0);
+  assert.equal((await fetch(origin+'/api/admin/funding')).status,403);
   await call('auth/guest','',{},403);
   const {token}=existing('owner','owner-google');
   const other=existing('legacy',null);
@@ -84,7 +102,7 @@ test('admin controls, shared budget and open rooms', {timeout: 15000}, async t =
   await call('admin/usage',token,undefined,401);
   const at=Date.now();
   const snapshot={sid:require('node:crypto').randomUUID(),seq:2,start:at-50000,at,liveMs:49000,state:'live',
-    counts:{drawMs:150,drawSamples:3,reserveMs:160,reserveSamples:2,incoming:8,empty:2,peakMps:6,last60:8,displayed:4,uiBatches:2,priorityShown:1,uiSkipped:3},methods:{'subscriptions.list':[1,0,20,0,1,0,0,0,0,0,0,0,0,0,0],'liveChatMessages.list':[4,1,100,1,4,0,0,0,0,0,0,0,0,0,0]}};
+    counts:{chatMode:1,subEligible:3,subAdded:2,subRepeat:1,subFetched:5,subOld:2,drawMs:150,drawSamples:3,reserveMs:160,reserveSamples:2,incoming:8,empty:2,peakMps:6,last60:8,displayed:4,uiBatches:2,priorityShown:1,uiSkipped:3},methods:{'subscriptions.list':[1,0,20,0,1,0,0,0,0,0,0,0,0,0,0],'liveChatMessages.list':[4,1,100,1,4,0,0,0,0,0,0,0,0,0,0]}};
   await call('youtube/usage',token,{...snapshot,counts:{chatText:'private'}},400);
   await call('youtube/usage',token,{...snapshot,methods:{'channels.list':[1]}},400);
   await call('youtube/usage',token,snapshot);
@@ -92,6 +110,8 @@ test('admin controls, shared budget and open rooms', {timeout: 15000}, async t =
   await call('youtube/usage',token,{...snapshot,seq:1,counts:{incoming:1}});
   const report=await call('admin/usage');
   assert.equal(report.active,1);
+  assert.equal(report.counts.subAdded,2);
+  assert.equal(report.counts.recentStream,1);
   assert.equal(report.units,21);
   assert.equal(report.counts.drawMs,150);
   assert.equal(report.counts.reserveSamples,2);
@@ -103,10 +123,13 @@ test('admin controls, shared budget and open rooms', {timeout: 15000}, async t =
   await call('youtube/usage',token,{...snapshot,seq:3,state:'ended'});
   assert.equal((await call('admin/usage')).active,0);
   assert.equal((await call('config')).config.youtubeSubscriberNamesMinutes,5);
-  const timing = (await call('admin/config',password,{youtubeSubscriberNamesMinutes:0,
+  const timing = (await call('admin/config',password,{youtubeSubscriberNamesMinutes:0,youtubeSubscriberOverlapMinutes:45,youtubeReconnectGapMs:3000,youtubeStreamMinimumMs:18000,
     youtubeStreamRetryMinutes:90,youtubeChatBackoffMinutes:9,youtubeQuotaRetryMinutes:2,
     youtubeSubscriberBackoffMinutes:8,youtubeQuietChat:[[3,35],[0,500]]})).config;
   assert.equal(timing.youtubeStreamRetryMinutes,60);
+  assert.equal(timing.youtubeSubscriberOverlapMinutes,45);
+  assert.equal(timing.youtubeReconnectGapMs,3000);
+  assert.equal(timing.youtubeStreamMinimumMs,18000);
   assert.deepEqual(timing.youtubeQuietChat,[[3,35],[1,300],[5,45],[10,60]]);
   assert.equal((await call('youtube/quota/reserve',token,{kind:'subscriber_names'})).allowed,false);
   assert.deepEqual((await call('config')).config,timing);

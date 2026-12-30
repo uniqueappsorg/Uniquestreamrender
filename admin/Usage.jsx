@@ -58,6 +58,12 @@ export default function Usage({api,paused,today,pct}){
     ['Published → received · avg ms',c.delayed?Math.round(c.delayMs/c.delayed):null],
     ['Received → first visible · avg ms',c.drawSamples?Math.round(c.drawMs/c.drawSamples):null],
     ['Chat reservation · avg ms',c.reserveSamples?Math.round(c.reserveMs/c.reserveSamples):null],['Reconnects',c.reconnect||0],
+    ['StreamList mode · recent',c.recentStream||0],['Polling mode · recent',c.recentPoll||0],
+    ['Avg normal stream · sec',c.streamEnds?(c.streamMs/1000/c.streamEnds).toFixed(1):null],
+    ['Eligible public names',c.subEligible],['Malformed subscriber rows',c.subFetched==null?null:c.subFetched-(c.subEligible||0)-(c.subOld||0)],
+    ['Public subscriber rows',c.subFetched],['Outside time window',c.subOld],['Duplicate names by ID',c.subRepeat],['Added to bell',c.subAdded],
+    ['Full pages (50)',c.subFull],['Name checks denied',c.subDenied],['Name reservations unavailable',c.subOffline],
+    ['StreamList completions',c.streamEnds],['Planned wait · total sec',c.streamWaitMs==null?null:Math.round(c.streamWaitMs/1000)],
     ['Short streams',c.fallbackShort||0],['HTTP fallbacks',c.fallbackHttp||0],['Network fallbacks',c.fallbackNetwork||0],
     ['Quota errors',c.quotaError||0],['Budget blocks',c.limited||0],['Network errors',c.networkError||0],
     ['1k × 2h · est. units',rate==null?null:rate*2000]
@@ -66,10 +72,10 @@ export default function Usage({api,paused,today,pct}){
     ...(r?.calls||[]).map(v=>[v.method,v.requests,v.errors,v.retry,v.avgMs,v.p99UpperMs,v.units])];
   const sessions=[['Pacific day','Session','State','Last report UTC','Minutes','Received','Visible','Queue skips','Peak msgs/s','Sent','Est. units','Reconnects','Resolution','Avg FPS','Avg kbps','Drops'],
     ...(r?.history||[]).slice().sort((a,b)=>b.at-a.at).map(v=>[v.day,v.id,v.state,new Date(v.at).toISOString(),(v.liveMs/60000).toFixed(1),v.incoming,v.displayed,v.skipped,v.peakMps,v.outgoing,v.units,v.reconnect,v.resolution,v.fps,v.kbps,v.dropped])];
-  const days=[['Pacific day','Reserved','App estimate','Google · manual','Google − reserved','Recorded UTC']];
+  const days=[['Pacific day','Reserved','App estimate','Google · manual','Google − reserved','Google − app','Recorded UTC']];
   if(r) for(let d=r.to;d>=r.from;d=offset(d,-1)){
     const o=r.official.find(x=>x.day===d),v=r.reserved.find(x=>x.day===d)?.units;
-    days.push([d,v,r.daily[d],o?.units,o&&v!=null?o.units-v:null,o?new Date(Number(o.observed)).toISOString():null]);
+    days.push([d,v,r.daily[d],o?.units,o&&v!=null?o.units-v:null,o&&r.daily[d]!=null?o.units-r.daily[d]:null,o?new Date(Number(o.observed)).toISOString():null]);
   }
   function download(){
     const rows=[['UniqueStream','From',from,'To',to],...cards,[],...days,[],...methods,[],...sessions];
@@ -92,7 +98,7 @@ export default function Usage({api,paused,today,pct}){
     </div>
     {msg&&<p role="alert" className="text-amber-300">{msg}</p>}
     {r&&<>
-      <p className="text-xs text-slate-300">{from} – {to} · Pacific time · Updated clients only. Empty reports mean no telemetry. Live counts expire after 150 seconds without a heartbeat.</p>
+      <p className="text-xs text-slate-300">{from} – {to} · Pacific time · Updated clients only. Empty reports mean no telemetry. Mode counts reflect the latest attempt per active session reporting in 90 seconds. Live counts expire after 150 seconds without a heartbeat.</p>
       {pct>=70&&<p className="text-amber-300">Today’s reserved budget is {pct}%. {pct>=98?'Only live status and transitions remain available.':pct>=95?'New broadcasts and thumbnails are limited.':pct>=80?'Statistics may pause to preserve chat.':'Review Google usage.'}</p>}
       {(c.fallbackShort||0)+(c.fallbackNetwork||0)+(c.fallbackHttp||0)>=3&&<p className="text-amber-300">Repeated StreamList fallbacks. Review network and HTTP errors.</p>}
       {c.duplicates>10&&<p className="text-amber-300">Repeated chat IDs detected. Check recovery cursors and overlapping sessions.</p>}
@@ -106,7 +112,7 @@ export default function Usage({api,paused,today,pct}){
         <label>Google Cloud units for {to} <input className={field} type="number" min="0" value={official} onChange={e=>setOfficial(e.target.value)}/></label>
         <button className={button} disabled={!official} onClick={save}>Record observation</button>
       </div>
-      <p className="text-xs text-slate-300">Manual observations do not change the budget. Compare identical Pacific day windows. Attempts include failed calls. The forecast assumes the same mix of activity.</p>
+      <p className="text-xs text-slate-300">Reservations and estimates overlap. Do not add them together. Manual observations do not change the budget. Compare identical Pacific day windows. Attempts include failed calls. The forecast assumes the same mix of activity.</p>
       <h3 className="font-semibold">API attempts · estimated costs</h3>
       {r.calls.map(x=><div className="flex items-center gap-2 text-xs" key={x.method}><span className="w-48 truncate">{x.method}</span>
         <div className="flex-1 bg-slate-800 rounded h-2"><div className="bg-blue-500 h-2 rounded" style={{width:(100*x.units/Math.max(1,r.units))+'%'}}/></div><span>{fmt(x.units)}</span></div>)}

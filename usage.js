@@ -16,7 +16,7 @@ const reportCosts = {
   'liveChatMessages.delete':20,'liveChatBans.insert':200,'liveChatBans.delete':200,
   'liveChatModerators.list':50,'liveChatModerators.insert':200,'liveChatModerators.delete':200
 };
-const counters = new Set('displayed uiSkipped priorityShown uiBatches peakMps last60 incoming history outgoing sendFailed sendTap duplicates echoes empty pages superChat membership delayMs delayed drawMs drawSamples reserveMs reserveSamples fallbackShort fallbackHttp fallbackNetwork reconnect limited quotaError networkError unreserved streamMs width height samples dropped kbpsSum fpsSum'.split(' '));
+const counters = new Set('chatMode subEligible subFetched subFull subOld subAdded subRepeat subDenied subOffline streamEnds streamWaitMs displayed uiSkipped priorityShown uiBatches peakMps last60 incoming history outgoing sendFailed sendTap duplicates echoes empty pages superChat membership delayMs delayed drawMs drawSamples reserveMs reserveSamples fallbackShort fallbackHttp fallbackNetwork reconnect limited quotaError networkError unreserved streamMs width height samples dropped kbpsSum fpsSum'.split(' '));
 const limits = [50,100,250,500,1000,2000,5000,10000,30000,120000,Infinity];
 const states = new Set(['setup','connecting','live','reconnecting','ended','failed']);
 const integer = (n,max) => Number.isSafeInteger(n) && n>=0 && n<=max;
@@ -48,6 +48,13 @@ function summary(rows,now){
     liveMs+=p.liveMs;
     if(p.liveMs) events.push([p.at-p.liveMs,1],[p.at,-1]);
     for(const [k,v] of Object.entries(p.counts)) {
+      if(k==='chatMode'){
+        if(streaming && now-p.at<=90000 && (v===1||v===2)){
+          const mode=v===1?'recentStream':'recentPoll';
+          counts[mode]=(counts[mode]||0)+1;
+        }
+        continue;
+      }
       if(k==='last60' && (!streaming || now-p.at>90000)) continue;
       counts[k]=k==='peakMps'?Math.max(counts[k]||0,v):(counts[k]||0)+v;
     }
@@ -83,6 +90,7 @@ function mount({app,db,pg,ready,auth,adminAuth,rateLimit,day}){
     const stmt=db.prepare(sql);
     return stmt.reader?stmt.all(...args):stmt.run(...args);
   };
+  require('./funding').mount({app,run,adminAuth,rateLimit});
   const init=async()=>{
     const accounts=pg?'talk_users':'users';
     await run(`CREATE TABLE IF NOT EXISTS yt_usage(day TEXT, actor TEXT REFERENCES ${accounts}(id) ON DELETE CASCADE, sid TEXT, seq INTEGER, payload TEXT NOT NULL, PRIMARY KEY(day,actor,sid))`);

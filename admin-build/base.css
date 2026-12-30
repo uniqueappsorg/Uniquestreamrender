@@ -59,3 +59,12 @@ header .topline button {padding:8px;font-size:12px}
 main .flex.justify-between:not(button) {flex-wrap:wrap;gap:6px}
 }
 }
+.ledger{overflow-wrap:anywhere}
+.ledger input:not([type=checkbox]),.ledger button{padding:10px 13px;border:1px solid #354361;border-radius:12px;background:#0a1528;min-width:0}
+.ledger label input:not([type=checkbox]){display:block;width:100%;margin-top:6px}
+.ledger button{background:#182d50}
+.ledger button[type=submit]{background:#2563eb}
+.ledger input[type=checkbox]{width:18px;height:18px;vertical-align:middle}
+.ledger small{color:#a4b9db}
+@media(min-width:1024px){.topline{padding-inline:16px} aside{min-width:0}aside button{overflow-wrap:anywhere}}
+@media(max-width:1023px){nav{padding-bottom:max(6px,env(safe-area-inset-bottom))!important}nav button{min-height:42px}main{overflow-wrap:anywhere}}
