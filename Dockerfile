@@ -4,7 +4,7 @@ COPY package.json package-lock.json ./
 RUN apt-get update && apt-get install -y --no-install-recommends python3 make g++ \
  && npm ci --omit=dev && apt-get purge -y python3 make g++ && apt-get autoremove -y && rm -rf /var/lib/apt/lists/*
 COPY server.js ./
-COPY funding.js monitor.js usage.js updates.js fairQuota.js ./
+COPY payment.js funding.js monitor.js usage.js updates.js fairQuota.js ./
 COPY admin ./admin
 ENV PORT=8080 DB_PATH=/data/talk.db
 VOLUME /data

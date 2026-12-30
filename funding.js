@@ -1,4 +1,5 @@
 'use strict';
+const {payment,validUpi}=require('./payment');
 const {randomUUID}=require('node:crypto');
 const dateOK=d=>typeof d==='string' && /^20\d\d-\d\d-\d\d$/.test(d) && Number.isFinite(Date.parse(d)) && new Date(d).toISOString().startsWith(d);
 function clean(v){
@@ -7,7 +8,8 @@ function clean(v){
   if(!dateOK(date)|| !Number.isSafeInteger(amount)||amount< (type==='settings'?0:1)||amount>1e10)return;
   const text=(s,n)=>typeof s==='string' && s.length<=n?s.trim():'';
   const name=text(v.name,90),category=text(v.category,64),note=text(v.note,500);
-  if(!name || !category || (type==='settings' && note && !/^[\w.-]+@[\w.-]+$/.test(note)))return;
+  if(!name || !category)return;
+  if(type==='settings' && (note || (v.published && !v.archived)) && !validUpi(note))return;
   return {type,name,category,date,amount,note,consent:v.consent===true,
     verified:v.verified===true,published:v.published===true,archived:v.archived===true};
 }
@@ -19,7 +21,8 @@ function report(rows){
       name:x.type==='donation'&&!x.consent?'Anonymous':x.name,
       note:x.type==='goal'?x.note:''});
   }
-  return {entries,upi:settings?.published&&!settings.archived?settings.note:'',
+  const upi=settings?.published&&!settings.archived?settings.note:'';
+  return {entries,upi,...payment(upi),
     updated:Math.max(0,...rows.map(x=>x.updated))};
 }
 function mount({app,run,adminAuth,rateLimit}){

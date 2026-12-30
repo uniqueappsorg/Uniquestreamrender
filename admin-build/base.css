@@ -68,3 +68,17 @@ main .flex.justify-between:not(button) {flex-wrap:wrap;gap:6px}
 .ledger small{color:#a4b9db}
 @media(min-width:1024px){.topline{padding-inline:16px} aside{min-width:0}aside button{overflow-wrap:anywhere}}
 @media(max-width:1023px){nav{padding-bottom:max(6px,env(safe-area-inset-bottom))!important}nav button{min-height:42px}main{overflow-wrap:anywhere}}
+.ledgerActions,.payGrid{display:grid;gap:12px;grid-template-columns:repeat(4,minmax(0,1fr))}
+.ledgerActions button{padding:16px 8px;border-color:#365784;font-weight:600}
+.ledgerActions button:last-child,.ledger button[type=submit]{background:#245add}
+.ledger form{padding:18px;border:1px solid #304261;border-radius:18px;background:#0f1b30}
+.ledger select{border-radius:12px;padding:12px;width:100%;display:block;color:white;background:#0a1528;border:1px solid #354361;margin-top:6px}
+.ledger form>*{min-width:0}
+.ledger form label{color:#d9e7ff;font-size:14px}
+.ledger [role=status]:not(:empty){color:#a4d7ff}
+.payGrid{grid-template-columns:1.5fr 1fr;align-items:center}
+.payGrid p{font-size:13px;color:#b5c4dd;margin:10px 0 16px}
+.qrPreview{display:grid;justify-items:center;gap:12px;border:1px dashed #415d86;padding:14px;border-radius:16px}
+.qrPreview img{width:min(100%,240px);image-rendering:pixelated;border-radius:10px}
+.ledger input::file-selector-button{background:#294876;border:none;border-radius:7px;color:white;padding:8px}
+@media(max-width:760px){.ledgerActions{grid-template-columns:1fr 1fr}.payGrid{grid-template-columns:minmax(0,1fr)}.ledger form{padding:12px}}

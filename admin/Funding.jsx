@@ -1,3 +1,6 @@
+import Payment from './Payment';
+const presets=['General','Domain','Server','Neon','TalkRoom','Google Play','Firebase','Storage','Bandwidth','Monitoring','Development','Maintenance','Support','Other'];
+const labels={Domain:'Website domain',Server:'Render server',Neon:'Neon database',TalkRoom:'TalkRoom · LiveKit','Google Play':'Google Play registration'};
 import React,{useState,useEffect} from 'react';
 const money=n=>(n/100).toLocaleString('en-IN',{style:'currency',currency:'INR'});
 const types={goal:'Goal',donation:'Donation',expense:'Expense',settings:'Payment settings'};
@@ -5,6 +8,7 @@ const fresh=type=>({type,id:type==='settings'?undefined:crypto.randomUUID(),name
  date:new Date().toLocaleDateString('sv-SE'),rupees:type==='settings'?'0':'',note:'',published:false,verified:false,consent:false,archived:false});
 export default function Funding({api}){
  const [data,setData]=useState(null),[draft,setDraft]=useState(null),[busy,setBusy]=useState(false);
+ const [custom,setCustom]=useState(false);
  const [date,choose]=useState('');
  const [msg,message]=useState(''),[month,setMonth]=useState(''),[search,filter]=useState('');
  const endpoint='/api/admin/funding';
@@ -35,7 +39,7 @@ export default function Funding({api}){
    finally{setBusy(false)}
  }
  if(!data)return <button onClick={load}>{msg||'Loading ledger…'}</button>;
- const edit=x=>{message('');setDraft({...x,rupees:x.amount/100})};
+ const edit=x=>{setCustom(false);message('');setDraft({...x,rupees:x.amount/100})};
  const rows=data.rows.filter(x=>x.date.startsWith(date||month)&&[x.name,x.category,x.type,x.date].join(' ').toLowerCase().includes(search.toLowerCase())).sort((a,b)=>b.date.localeCompare(a.date));
  const visible=x=>x.published&&!x.archived&&(x.type!=='donation'||x.verified);
  const total=type=>data.rows.reduce((n,x)=>n+(visible(x)&&type===x.type?x.amount:0),0);
@@ -51,22 +55,29 @@ export default function Funding({api}){
  <h2 className="font-bold">Funding ledger · published totals</h2>
  {!draft&&<details><summary>Plan a goal · editable estimates</summary>
  <p>Choose a template, check the current price and publish only the goals you need. Use one goal per category.</p>
- <div className="flex flex-wrap gap-2">{[['Domain',3000,'First year'],['Server',2100,'Three months at ₹700 per month'],['Google Play',2500,'One-time developer registration'],['Neon',1600,'One month if the free allowance is exceeded'],['TalkRoom',5000,'One month of LiveKit if the free allowance is exceeded']].map(([name,rupees,note])=><button key={name} disabled={data.rows.some(x=>x.type==='goal'&&!x.archived&&x.category===name)} onClick={()=>setDraft({...fresh('goal'),name,rupees,note,category:name})}>{name} · ₹{rupees}</button>)}</div></details>}
+ <div className="flex flex-wrap gap-2">{[['Domain',3000,'First year'],['Server',2100,'Three months at ₹700 per month'],['Google Play',2500,'One-time developer registration'],['Neon',1600,'One month if the free allowance is exceeded'],['TalkRoom',5000,'One month of LiveKit if the free allowance is exceeded']].map(([name,rupees,note])=><button key={name} disabled={data.rows.some(x=>x.type==='goal'&&!x.archived&&x.category===name)} onClick={()=>{setCustom(false);setDraft({...fresh('goal'),name,rupees,note,category:name})}}>{name} · ₹{rupees}</button>)}</div></details>}
  <p role="status">{msg}</p>
- {!draft?<div className="flex flex-wrap gap-2">{Object.entries(types).map(([k,title])=><button key={k} onClick={()=>{
+ {!draft?<div className="ledgerActions">{Object.entries(types).map(([k,title])=><button key={k} onClick={()=>{
  const settings=k==='settings'&&data.rows.find(x=>x.type===k);
- if(settings)edit(settings);else{message('');setDraft(fresh(k))}
+ if(settings)edit(settings);else{message('');setCustom(false);setDraft(fresh(k))}
  }}>{k==='settings'?title:'+ '+title}</button>)}</div>:
  <form id="ledger-editor" className="grid gap-4 md:grid-cols-2" onSubmit={save}>
  <strong className="md:col-span-2">{types[draft.type]} · {draft.rev?'Edit':'New entry'}</strong>
  {draft.type!=='settings'&&<>
- <label>{draft.type==='donation'?'Supporter name or Anonymous':'Title'}<input required maxLength={90} value={draft.name} onChange={e=>patch('name',e.target.value)}/></label>
- <label>Category<input required list="cats" maxLength={64} value={draft.category} onChange={e=>patch('category',e.target.value)}/></label>
- <datalist id="cats">{[...new Set(['Domain','Server','Neon','TalkRoom','Google Play',...data.rows.map(x=>x.category)])].map(c=><option key={c}>{c}</option>)}</datalist>
- <label>Amount in INR<input type="number" min=".01" step=".01" max="100000000" required value={draft.rupees} onChange={e=>patch('rupees',e.target.value)}/></label>
+ <div><label>Category<select value={custom?'':draft.category} onChange={e=>{
+   const category=e.target.value;
+   setCustom(!category);
+   const auto=draft.type!=='donation'&&(!draft.name||draft.name===(labels[draft.category]||draft.category));
+   setDraft({...draft,category,name:auto?(labels[category]||category):draft.name});
+ }}>
+ {[...new Set([...presets,...data.rows.map(x=>x.category)])].map(c=><option key={c} value={c}>{labels[c]||c}</option>)}
+ <option value="">+ Custom category</option></select></label>
+ {custom&&<input aria-label="Custom category" required placeholder="Category name" maxLength={64} value={draft.category} onChange={e=>patch('category',e.target.value)}/>}</div>
+ <label>{draft.type==='donation'?'Supporter name or Anonymous':'Title'}<input required maxLength={90} placeholder={draft.type==='donation'?'Anonymous':'Choose a category or enter a title'} value={draft.name} onChange={e=>patch('name',e.target.value)}/></label>
+ <label>Amount in INR<input type="number" min=".01" step=".01" max="100000000" required inputMode="decimal" placeholder="0.00" value={draft.rupees} onChange={e=>patch('rupees',e.target.value)}/></label>
  <label>Date<input type="date" required value={draft.date} onChange={e=>patch('date',e.target.value)}/></label>
  </>}
- <label>{draft.type==='settings'?'Public UPI ID':draft.type==='goal'?'Public purpose':'Private reference · no bank details'}<input maxLength={500} value={draft.note} onChange={e=>patch('note',e.target.value)}/></label>
+ {draft.type==='settings'?<Payment {...{draft,patch,busy,setBusy,message}}/>:<label>{draft.type==='goal'?'Public purpose':'Private reference · no bank details'}<input maxLength={500} value={draft.note} onChange={e=>patch('note',e.target.value)}/></label>}
  {draft.type==='donation'&&<>
  <label><input type="checkbox" checked={draft.verified} onChange={e=>patch('verified',e.target.checked)}/> Payment verified</label>
  <label><input type="checkbox" checked={draft.consent} onChange={e=>patch('consent',e.target.checked)}/> Permission to publish donor name with amount</label></>}

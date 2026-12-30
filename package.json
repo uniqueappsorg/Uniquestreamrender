@@ -6,13 +6,16 @@
   "scripts": {
     "start": "node server.js"
   },
-  "engines": { "node": "22.x" },
+  "engines": {
+    "node": "22.x"
+  },
   "dependencies": {
     "@neondatabase/serverless": "^0.10.4",
     "better-sqlite3": "^11.3.0",
     "dotenv": "^16.4.5",
     "express": "^4.19.2",
     "livekit-server-sdk": "^2.9.0",
+    "qrcode-generator": "1.4.4",
     "ws": "^8.18.0"
   }
 }

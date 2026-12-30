@@ -720,13 +720,13 @@ app.post('/api/admin/rooms/:code/close', rateLimit(30, 60_000), adminAuth, async
 app.use('/admin', (_req, res, next) => {
   res.set({
     'Cache-Control': 'no-store',
-    'Content-Security-Policy': "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'",
+    'Content-Security-Policy': "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'",
     'X-Content-Type-Options': 'nosniff',
     'X-Robots-Tag': 'noindex, nofollow', 'Referrer-Policy': 'no-referrer'
   });
   next();
 });
-for (const file of ['app.js','styles.css','mark.svg']) {
+for (const file of ['app.js','styles.css','mark.svg','licenses/jsqr.txt','licenses/qrcode-generator.txt']) {
   app.get('/admin/'+file, (_req,res)=>res.sendFile(path.join(__dirname,'admin',file)));
 }
 app.get('/admin', (_req, res) => res.sendFile(path.join(__dirname, 'admin', 'index.html')));
