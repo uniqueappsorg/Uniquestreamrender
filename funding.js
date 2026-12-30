@@ -1,6 +1,7 @@
 'use strict';
 const {payment,validUpi}=require('./payment');
 const claims=require('./claims');
+const guard=require('./claimGuard');
 const {randomUUID}=require('node:crypto');
 const dateOK=d=>typeof d==='string' && /^20\d\d-\d\d-\d\d$/.test(d) && Number.isFinite(Date.parse(d)) && new Date(d).toISOString().startsWith(d);
 function clean(v){
@@ -27,11 +28,19 @@ function report(rows){
     updated:Math.max(0,...rows.map(x=>x.updated))};
 }
 function mount({app,run,adminAuth,rateLimit}){
-  let ready;
+  let ready,cleaning,nextSweep=0;
+  const sweep=async()=>{
+    if(!ready || Date.now()<nextSweep)return;
+    await ready;
+    if(!cleaning)cleaning=guard.cleanup(run).then(()=>{nextSweep=Date.now()+guard.hour}).finally(()=>{cleaning=null});
+    await cleaning;
+  };
+  setInterval(()=>sweep().catch(()=>console.warn('Claim cleanup unavailable')),guard.hour).unref();
   const wrap=fn=>async(req,res)=>{
     res.set('Cache-Control','no-store');
     try{
-      await (ready ||= run('CREATE TABLE IF NOT EXISTS funding_history(id TEXT NOT NULL, rev INTEGER NOT NULL, changed BIGINT NOT NULL, body TEXT NOT NULL, PRIMARY KEY(id,rev))').then(()=>run(claims.schema)).catch(e=>{ready=null;throw e;}));
+      await (ready ||= run('CREATE TABLE IF NOT EXISTS funding_history(id TEXT NOT NULL, rev INTEGER NOT NULL, changed BIGINT NOT NULL, body TEXT NOT NULL, PRIMARY KEY(id,rev))').then(()=>run(claims.schema)).then(()=>run(guard.schema)).catch(e=>{ready=null;throw e;}));
+      await sweep().catch(()=>console.warn('Claim cleanup unavailable'));
       await fn(req,res);
     }catch(e){
       if(['23505','SQLITE_CONSTRAINT_PRIMARYKEY'].includes(e.code))return res.status(409).json({error:'Reload the current revision.'});
@@ -46,11 +55,11 @@ function mount({app,run,adminAuth,rateLimit}){
   }
   app.get('/api/funding',rateLimit(120,60000),wrap(async(req,res)=>{
     res.set('Access-Control-Allow-Origin','https://uniquestreamlive.web.app');
-    res.json({...report(await latest()),claimPolicy:claims.policy});
+    res.json({...report(await latest()),claimPolicy:claims.policy,claimProtection:guard.config().ready});
   }));
   app.get('/api/admin/funding',adminAuth,rateLimit(60,60000),wrap(async(req,res)=>{
     const history=await run('SELECT id,rev,changed FROM funding_history ORDER BY changed DESC LIMIT 100');
-    res.json({rows:await latest(),history});
+    res.json({rows:await latest(),history,claimProtection:guard.config().ready});
   }));
   app.put('/api/admin/funding',adminAuth,rateLimit(30,60000),wrap(async(req,res)=>{
     const v=clean(req.body);

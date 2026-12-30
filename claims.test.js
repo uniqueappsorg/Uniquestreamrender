@@ -1,6 +1,7 @@
 const test=require('node:test');
 const assert=require('node:assert/strict');
 const {randomUUID}=require('node:crypto');
+const guard=require('./claimGuard');
 const {policy}=require('./claims');
 const origin='https://uniquestreamlive.web.app';
 test('Submission integrity, consent, moderation and withdrawal',async t=>{
@@ -15,12 +16,19 @@ test('Submission integrity, consent, moderation and withdrawal',async t=>{
  const call=(path,body,admin=false,method=body?'POST':'GET',site=origin)=>fetch('http://127.0.0.1:'+server.address().port+'/api/'+path,{
    method,headers:{Origin:site,'Content-Type':'application/json','x-admin':admin?'test':''},body:body?JSON.stringify(body):undefined});
  const post='funding/claims',review='admin/claims',ledger=async()=>(await (await call('funding')).json()).entries;
- const b={token:randomUUID(),reference:'000012',amount:2100,date:'2026-11-01',consent:true,name:'Tester',policy,terms:true,refunds:true,adult:true};
+ const secret=randomUUID();
+ t.mock.method(guard,'config',()=>({ready:true,secret,site:'unit-test'}));
+ t.mock.method(guard,'verify',async(key,challenge)=>challenge==='ok');
+ const b={company:'',device:randomUUID(),verificationId:randomUUID(),ticket:guard.ticket(secret,Date.now()-5000),challenge:'ok',token:randomUUID(),reference:'000012',amount:2100,date:'2026-11-01',consent:true,name:'Tester',policy,terms:true,refunds:true,adult:true};
  assert.equal((await call(post,null,false,'OPTIONS')).headers.get('access-control-allow-origin'),origin);
  assert.equal((await call(post,b,false,'POST','https://invalid.example')).status,403);
  for(const invalid of [{adult:false},{terms:false},{refunds:false},{reference:'0123'},{name:'<tag>'},{policy:'old'},{date:'2099-12-31'},{amount:-2},{consent:'yes'}])
    assert.equal((await call(post,{...b,...invalid})).status,400);
- const replies=await Promise.all([call(post,b),call(post,b)]);
+ assert.equal((await call(post,{...b,company:'robot'})).status,400);
+ assert.equal((await call(post,{...b,challenge:'bad'})).status,403);
+ assert.equal((await call(post,{...b,ticket:'fake'})).status,400);
+ const replies=[await call(post,b),await call(post,b)];
+ assert.equal(replies[0].status,200);
  assert.deepEqual(await replies[0].json(),await replies[1].json());
  assert.equal((await call(post,{...b,token:randomUUID()})).status,409);
  assert.deepEqual(await ledger(),[]);
@@ -49,4 +57,40 @@ test('Submission integrity, consent, moderation and withdrawal',async t=>{
  assert.equal((await call(review,{id:rejected.id,decision:'reject'},true)).status,200);
  assert.equal((await ledger()).length,2);
  assert.equal((await call(review,{...action,id:rejected.id},true)).status,409);
+ assert.equal((await call(post,{...b,token:randomUUID(),reference:'000015'})).status,429);
+ assert.equal((await call(post,b)).status,200);
+ db.prepare('UPDATE support_claims SET submitted=1').run();
+ db.prepare('UPDATE funding_history SET changed=1').run();
+ db.prepare('INSERT INTO support_claims VALUES (?,?,?,?,?,?)').run('pending','t','f',1,null,'{}');
+ await guard.cleanup(async(sql,args)=>db.prepare(sql).run(...args));
+ assert.equal((await list()).length,2);
+ assert.equal((await ledger()).length,2);
+ assert.ok((await ledger()).every(x=>x.name==='Anonymous'));
+});
+test('Turnstile validates host and action and fails closed',async()=>{
+ const check=data=>guard.verify('secret','response',randomUUID(),async(url,opts)=>{
+  assert.equal(url,'https://challenges.cloudflare.com/turnstile/v0/siteverify');
+  assert.equal(opts.body.get('response'),'response');
+  return Response.json(data);
+ });
+ const valid={hostname:'uniquestreamlive.web.app',action:'support_claim',success:true};
+ assert.equal(await check(valid),true);
+ for(const change of [{success:false},{hostname:'example.com'},{action:'login'}])assert.equal(await check({...valid,...change}),false);
+ assert.equal(await guard.verify('secret','',randomUUID()),false);
+ assert.equal(await guard.verify('secret','a'.repeat(2049),randomUUID()),false);
+});
+test('Time check, altered ticket and expiry',()=>{
+ const at=Date.now(),key=randomUUID(),value=guard.ticket(key,at);
+ assert.equal(guard.validTicket(key,value,at+2999),false);
+ assert.equal(guard.validTicket(key,value,at+3000),true);
+ assert.equal(guard.validTicket('other',value,at+5000),false);
+ assert.equal(guard.validTicket(key,value,at+1800000),false);
+});
+test('Daily browser limit expires, independent browser remains available',async t=>{
+ const db=new (require('better-sqlite3'))(':memory:');t.after(()=>db.close());
+ db.exec(guard.schema);
+ const run=async(sql,args)=>db.prepare(sql).all(...args);
+ for(let i=0;i<6;i++)assert.equal(await guard.take(run,'test','browser1',guard.day,5,10),i<5);
+ assert.equal(await guard.take(run,'test','browser2',guard.day,5,10),true);
+ assert.equal(await guard.take(run,'test','browser1',guard.day,5,guard.day+1),true);
 });

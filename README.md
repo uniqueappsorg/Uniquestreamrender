@@ -195,3 +195,23 @@ project. Resources shows estimated UTC calendar month minutes, rounded up per co
 Missed events, short sessions, downtime and sessions before rollout can affect totals.
 It does not enforce a quota or change routing. Voice interval rows retain only participant
 SIDs and timestamps and are pruned daily after 62 days.
+
+## Support Us verification
+
+Before deploying this server, create a Managed Cloudflare Turnstile widget restricted to
+`uniquestreamlive.web.app`. Set TURNSTILE_SITE_KEY and TURNSTILE_SECRET_KEY in Render.
+Keep the secret on Render only. Do not use Cloudflare demo keys in production.
+The form retrieves the public key when opened. No Firebase rebuild is needed for key rotation.
+Missing keys pause new submissions. Existing ledger, withdrawals and admin review still work.
+
+After deployment check /api/funding for claimProtection=true and test the security widget on
+/support-us/. This flag checks configuration only. Actual verification checks Siteverify
+success, hostname and action for each new submission. No bank verification is automated.
+The client can retry an acknowledged request with the original receipt secret.
+
+Limits use fixed UTC windows (3 per IP per hour, 5 per browser ID per day), plus a
+12-attempt/10-minute burst limit. Browser storage is resettable. Shared IPs may hit a limit.
+A full pending queue (500) pauses intake. Review pending entries within 30 days.
+A sweep runs on funding access and hourly while active. It removes expired counters,
+unreviewed claims after 30 days and rejected claims 7 days after rejection.
+Approved records including withdrawal flags are preserved. Use one Render instance.

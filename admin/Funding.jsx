@@ -53,6 +53,7 @@ export default function Funding({api}){
  return <div className="ledger space-y-4">
  <div className="grid grid-cols-2 xl:grid-cols-4 gap-3">
  {Object.entries({Target:total('goal'),Received:total('donation'),Spent:total('expense'),Balance:total('donation')-total('expense')}).map(([k,v])=><div key={k} className="glass-card p-4 rounded-2xl">{k}<strong className="block text-lg">{money(v)}</strong></div>)}</div>
+ <p className="text-sm" role="status">{data.claimProtection?'Turnstile keys configured · 3 per IP / hour · 5 per browser / day':'New submissions paused. Set TURNSTILE_SITE_KEY and TURNSTILE_SECRET_KEY on Render.'} Pending requests expire after 30 days, rejected requests after 7 days.</p>
  {!draft&&<Claims api={api} load={load} ledger={data.rows} categories={[...new Set([...presets,...data.rows.map(x=>x.category)])]}/>}
  <section className="glass-card p-5 rounded-2xl space-y-4">
  <h2 className="font-bold">Funding ledger · published totals</h2>

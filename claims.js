@@ -1,5 +1,6 @@
 'use strict';
 const {createHash,randomUUID}=require('node:crypto');
+const guard=require('./claimGuard');
 const policy='support-2026-12-30-v2';
 const origin='https://uniquestreamlive.web.app';
 const hash=s=>createHash('sha256').update(s).digest('hex');
@@ -27,20 +28,52 @@ function mount({app,run,wrap,adminAuth,rateLimit}){
     res.set({'Access-Control-Allow-Origin':origin,'Access-Control-Allow-Methods':'POST',
       'Access-Control-Allow-Headers':'Content-Type','Access-Control-Max-Age':'600'});
     if(req.method==='OPTIONS')return res.sendStatus(204);
+    if(req.method==='GET')return next();
     if(!req.is('application/json'))return res.sendStatus(415);
     next();
   }
   app.options([path,path+'/withdraw'],cors);
+  app.get(path+'/start',cors,rateLimit(24,600000),(req,res)=>{
+    const {site,secret,ready}=guard.config();
+    res.set('Cache-Control','no-store');
+    if(!ready)return res.json({enabled:false});
+    res.json({enabled:true,site,ticket:guard.ticket(secret)});
+  });
   app.post(path,cors,rateLimit(12,600000),wrap(async(req,res)=>{
+    if(req.body?.company!=='')return res.status(400).json({error:'Invalid form. Reload and try again.'});
     const b=validate(req.body);
     if(!b)return res.status(400).json({error:'Check payment date, amount, six digits, display name and consent.'});
-    const token=hash(req.body.token), payload=JSON.stringify(b);
+    const token=hash(req.body.token),payload=JSON.stringify(b);
+    const receipt=row=>res.json({received:true,receipt:row.id.slice(6,14)});
+    const conflict=()=>res.status(409).json({error:'Possible duplicate. Contact support. Do not pay again.'});
+    const lookup=async()=> (await run('SELECT id,payload FROM support_claims WHERE token=?',[token]))[0];
+    // A lost acknowledgement must not consume a second single-use challenge or quota slot.
+    const existing=await lookup();
+    if(existing)return existing.payload===payload?receipt(existing):conflict();
+    const {ready,secret}=guard.config();
+    if(!ready)return res.status(403).json({error:'Verification is unavailable. Keep your receipt and contact support.'});
+    if(!uuid(req.body.device)||!uuid(req.body.verificationId)||!guard.validTicket(secret,req.body.ticket))
+      return res.status(400).json({error:'Form timing expired or too fast. Reopen the form and try again.'});
+    try{
+      if(!await guard.verify(secret,req.body.challenge,req.body.verificationId))
+        return res.status(403).json({error:'Please complete a new security check.'});
+    }catch{return res.status(503).json({error:'Verification is temporarily unavailable.'})}
     const fingerprint=hash([b.date,b.amount,b.reference].join('/'));
-    await run('INSERT INTO support_claims(id,token,fingerprint,submitted,payload) VALUES(?,?,?,?,?) ON CONFLICT DO NOTHING',
+    if((await run('SELECT id FROM support_claims WHERE fingerprint=?',[fingerprint])).length){
+      const same=await lookup();
+      return same?.payload===payload?receipt(same):conflict();
+    }
+    const limited=()=>res.status(429).json({error:'Submission limit reached. Please try later or contact support. Do not pay again.'});
+    if(!await guard.take(run,secret,'ip/'+req.ip,guard.hour,3)||
+       !await guard.take(run,secret,'browser/'+req.body.device,guard.day,5))return limited();
+    await run(`INSERT INTO support_claims(id,token,fingerprint,submitted,payload)
+      SELECT ?,?,?,?,? WHERE (SELECT count(*) FROM support_claims c WHERE NOT EXISTS
+      (SELECT 1 FROM funding_history f WHERE f.id=c.id))<500 ON CONFLICT DO NOTHING`,
       ['claim-'+randomUUID(),token,fingerprint,Date.now(),payload]);
-    const [saved]=await run('SELECT id,payload FROM support_claims WHERE token=?',[token]);
-    if(!saved||saved.payload!==payload)return res.status(409).json({error:'Possible duplicate. Contact support with your payment date and amount. Do not pay again.'});
-    res.json({received:true,receipt:saved.id.slice(6,14)});
+    const saved=await lookup();
+    if(!saved)return limited();
+    if(saved.payload!==payload)return conflict();
+    receipt(saved);
   }));
   app.post(path+'/withdraw',cors,rateLimit(12,600000),wrap(async(req,res)=>{
     if(!uuid(req.body?.token))return res.sendStatus(400);
@@ -72,7 +105,8 @@ function mount({app,run,wrap,adminAuth,rateLimit}){
       {type:'donation',date:b.date,category:category.trim(),amount:b.amount,consent,
         name:consent?b.name:'Anonymous',published:true,verified:true,archived:false,note:''};
     // The single insert is both the final decision and the ledger entry. Only one reviewer wins.
-    await run('INSERT INTO funding_history(id,rev,changed,body) VALUES(?,?,?,?)',[id,1,Date.now(),JSON.stringify(record)]);
+    const inserted=await run('INSERT INTO funding_history(id,rev,changed,body) SELECT id,1,?,? FROM support_claims WHERE id=? RETURNING id',[Date.now(),JSON.stringify(record),id]);
+    if(!inserted.length)return res.sendStatus(404);
     res.json({ok:true});
   }));
 }
