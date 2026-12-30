@@ -82,3 +82,9 @@ main .flex.justify-between:not(button) {flex-wrap:wrap;gap:6px}
 .qrPreview img{width:min(100%,240px);image-rendering:pixelated;border-radius:10px}
 .ledger input::file-selector-button{background:#294876;border:none;border-radius:7px;color:white;padding:8px}
 @media(max-width:760px){.ledgerActions{grid-template-columns:1fr 1fr}.payGrid{grid-template-columns:minmax(0,1fr)}.ledger form{padding:12px}}
+.claims p,.claims details{color:#b6c8e3;font-size:14px}
+.claims summary{cursor:pointer;color:#8dbcff}
+.claims [aria-pressed=true],.claimRow button:enabled:first-child{background:#245bea}
+.claims [aria-pressed]{text-transform:capitalize}
+.claimRow{display:grid;gap:10px;border-top:1px solid #364662;padding:16px 0}
+.claimRow>button{justify-self:start}

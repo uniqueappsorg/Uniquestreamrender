@@ -1,0 +1,52 @@
+const test=require('node:test');
+const assert=require('node:assert/strict');
+const {randomUUID}=require('node:crypto');
+const {policy}=require('./claims');
+const origin='https://uniquestreamlive.web.app';
+test('Submission integrity, consent, moderation and withdrawal',async t=>{
+ const db=new (require('better-sqlite3'))(':memory:');
+ const express=require('express'),app=express();
+ app.use(express.json());
+ require('./funding').mount({app,run:async(sql,args=[])=>{
+   const q=db.prepare(sql);return q.reader?q.all(...args):q.run(...args);
+ },adminAuth:(req,res,next)=>req.get('x-admin')==='test'?next():res.sendStatus(401),rateLimit:()=>((_req,_res,next)=>next())});
+ const server=app.listen(0,'127.0.0.1');await require('events').once(server,'listening');
+ t.after(()=>{server.close();db.close()});
+ const call=(path,body,admin=false,method=body?'POST':'GET',site=origin)=>fetch('http://127.0.0.1:'+server.address().port+'/api/'+path,{
+   method,headers:{Origin:site,'Content-Type':'application/json','x-admin':admin?'test':''},body:body?JSON.stringify(body):undefined});
+ const post='funding/claims',review='admin/claims',ledger=async()=>(await (await call('funding')).json()).entries;
+ const b={token:randomUUID(),reference:'000012',amount:2100,date:'2026-11-01',consent:true,name:'Tester',policy,terms:true,refunds:true,adult:true};
+ assert.equal((await call(post,null,false,'OPTIONS')).headers.get('access-control-allow-origin'),origin);
+ assert.equal((await call(post,b,false,'POST','https://invalid.example')).status,403);
+ for(const invalid of [{adult:false},{terms:false},{refunds:false},{reference:'0123'},{name:'<tag>'},{policy:'old'},{date:'2099-12-31'},{amount:-2},{consent:'yes'}])
+   assert.equal((await call(post,{...b,...invalid})).status,400);
+ const replies=await Promise.all([call(post,b),call(post,b)]);
+ assert.deepEqual(await replies[0].json(),await replies[1].json());
+ assert.equal((await call(post,{...b,token:randomUUID()})).status,409);
+ assert.deepEqual(await ledger(),[]);
+ assert.equal((await call(review)).status,401);
+ const list=async()=> (await call(review,null,true)).json();
+ const [claim]=await list();
+ assert.equal(claim.status,'pending');assert.equal(claim.token,undefined);
+ const action={id:claim.id,decision:'approve',category:'General',matched:true};
+ assert.equal((await call(review,action)).status,401);
+ assert.equal((await call(review,{...action,matched:false},true)).status,400);
+ const decisions=await Promise.all([call(review,action,true),call(review,action,true)]);
+ assert.deepEqual(decisions.map(x=>x.status).sort(),[200,409]);
+ assert.equal((await ledger())[0].name,'Tester');
+ assert.equal(JSON.stringify(await ledger()).includes(b.reference),false);
+ assert.equal((await call(post+'/withdraw',{token:randomUUID()})).status,404);
+ assert.equal((await call(post+'/withdraw',{token:b.token})).status,200);
+ assert.equal((await ledger())[0].name,'Anonymous');
+ assert.equal((await list())[0].name,'');
+ await call(post,{...b,consent:false,token:randomUUID(),reference:'000013'});
+ const anon=(await list())[0];assert.equal(anon.name,'');
+ await call(review,{...action,id:anon.id},true);
+ assert.equal((await ledger()).length,2);
+ assert.ok((await ledger()).every(x=>x.name==='Anonymous'));
+ await call(post,{...b,token:randomUUID(),reference:'000014'});
+ const rejected=(await list())[0];
+ assert.equal((await call(review,{id:rejected.id,decision:'reject'},true)).status,200);
+ assert.equal((await ledger()).length,2);
+ assert.equal((await call(review,{...action,id:rejected.id},true)).status,409);
+});

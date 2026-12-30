@@ -1,3 +1,4 @@
+import Claims from './Claims';
 import Payment from './Payment';
 const presets=['General','Domain','Server','Neon','TalkRoom','Google Play','Firebase','Storage','Bandwidth','Monitoring','Development','Maintenance','Support','Other'];
 const labels={Domain:'Website domain',Server:'Render server',Neon:'Neon database',TalkRoom:'TalkRoom · LiveKit','Google Play':'Google Play registration'};
@@ -39,6 +40,7 @@ export default function Funding({api}){
    finally{setBusy(false)}
  }
  if(!data)return <button onClick={load}>{msg||'Loading ledger…'}</button>;
+ const claimed=draft?.id?.startsWith('claim-');
  const edit=x=>{setCustom(false);message('');setDraft({...x,rupees:x.amount/100})};
  const rows=data.rows.filter(x=>x.date.startsWith(date||month)&&[x.name,x.category,x.type,x.date].join(' ').toLowerCase().includes(search.toLowerCase())).sort((a,b)=>b.date.localeCompare(a.date));
  const visible=x=>x.published&&!x.archived&&(x.type!=='donation'||x.verified);
@@ -51,6 +53,7 @@ export default function Funding({api}){
  return <div className="ledger space-y-4">
  <div className="grid grid-cols-2 xl:grid-cols-4 gap-3">
  {Object.entries({Target:total('goal'),Received:total('donation'),Spent:total('expense'),Balance:total('donation')-total('expense')}).map(([k,v])=><div key={k} className="glass-card p-4 rounded-2xl">{k}<strong className="block text-lg">{money(v)}</strong></div>)}</div>
+ {!draft&&<Claims api={api} load={load} ledger={data.rows} categories={[...new Set([...presets,...data.rows.map(x=>x.category)])]}/>}
  <section className="glass-card p-5 rounded-2xl space-y-4">
  <h2 className="font-bold">Funding ledger · published totals</h2>
  {!draft&&<details><summary>Plan a goal · editable estimates</summary>
@@ -73,14 +76,14 @@ export default function Funding({api}){
  {[...new Set([...presets,...data.rows.map(x=>x.category)])].map(c=><option key={c} value={c}>{labels[c]||c}</option>)}
  <option value="">+ Custom category</option></select></label>
  {custom&&<input aria-label="Custom category" required placeholder="Category name" maxLength={64} value={draft.category} onChange={e=>patch('category',e.target.value)}/>}</div>
- <label>{draft.type==='donation'?'Supporter name or Anonymous':'Title'}<input required maxLength={90} placeholder={draft.type==='donation'?'Anonymous':'Choose a category or enter a title'} value={draft.name} onChange={e=>patch('name',e.target.value)}/></label>
- <label>Amount in INR<input type="number" min=".01" step=".01" max="100000000" required inputMode="decimal" placeholder="0.00" value={draft.rupees} onChange={e=>patch('rupees',e.target.value)}/></label>
- <label>Date<input type="date" required value={draft.date} onChange={e=>patch('date',e.target.value)}/></label>
+ <label>{draft.type==='donation'?'Supporter name or Anonymous':'Title'}<input required maxLength={90} placeholder={draft.type==='donation'?'Anonymous':'Choose a category or enter a title'} disabled={claimed} value={draft.name} onChange={e=>patch('name',e.target.value)}/></label>
+ <label>Amount in INR<input type="number" min=".01" step=".01" max="100000000" required inputMode="decimal" placeholder="0.00" disabled={claimed} value={draft.rupees} onChange={e=>patch('rupees',e.target.value)}/></label>
+ <label>Date<input type="date" required disabled={claimed} value={draft.date} onChange={e=>patch('date',e.target.value)}/></label>
  </>}
  {draft.type==='settings'?<Payment {...{draft,patch,busy,setBusy,message}}/>:<label>{draft.type==='goal'?'Public purpose':'Private reference · no bank details'}<input maxLength={500} value={draft.note} onChange={e=>patch('note',e.target.value)}/></label>}
  {draft.type==='donation'&&<>
- <label><input type="checkbox" checked={draft.verified} onChange={e=>patch('verified',e.target.checked)}/> Payment verified</label>
- <label><input type="checkbox" checked={draft.consent} onChange={e=>patch('consent',e.target.checked)}/> Permission to publish donor name with amount</label></>}
+ <label><input type="checkbox" disabled={claimed} checked={draft.verified} onChange={e=>patch('verified',e.target.checked)}/> Payment verified</label>
+ <label><input type="checkbox" disabled={claimed} checked={draft.consent} onChange={e=>patch('consent',e.target.checked)}/> Permission to publish donor name with amount</label></>}
  <label><input type="checkbox" checked={draft.published} onChange={e=>patch('published',e.target.checked)}/> Publish on website {draft.type==='donation'&&'after verification (amount and date visible)'}</label>
  {draft.rev&&<label><input type="checkbox" checked={draft.archived} onChange={e=>patch('archived',e.target.checked)}/> Archive and hide</label>}
  <div className="flex gap-2"><button disabled={busy} type="button" onClick={()=>setDraft(null)}>Cancel</button><button disabled={busy} type="submit">{busy?'Saving…':'Save record'}</button></div></form>}
