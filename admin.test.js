@@ -132,6 +132,18 @@ test('admin controls, shared budget and open rooms', {timeout: 15000}, async t =
   assert.equal(ads.adsDuration,0);
   assert.equal(ads.adsCooldown,0);
   assert.equal((await call('config')).config.adsBanner,false);
+  assert.equal(ads.adsRecorderBanner,true);
+  assert.equal(ads.adsRecordingStop,true);
+  await call('admin/config',password,{adsRecorderBanner:false,adsExit:false});
+  const firstAds = (await call('config')).config;
+  assert.equal(firstAds.adsRecorderBanner,false);
+  assert.equal(firstAds.adsRecordingStop,true);
+  await call('admin/config',password,{adsRecorderBanner:true,adsRecordingStop:false});
+  const secondAds = (await call('config')).config;
+  assert.equal(secondAds.adsRecorderBanner,true);
+  assert.equal(secondAds.adsRecordingStop,false);
+  assert.equal(secondAds.adsBanner,false);
+  assert.equal(secondAds.adsExit,false);
   const timing = (await call('admin/config',password,{youtubeSubscriberNamesMinutes:0,youtubeSubscriberOverlapMinutes:45,youtubeReconnectGapMs:3000,youtubeStreamMinimumMs:18000,
     youtubeStreamRetryMinutes:90,youtubeChatBackoffMinutes:9,youtubeQuotaRetryMinutes:2,
     youtubeSubscriberBackoffMinutes:8,youtubeQuietChat:[[3,35],[0,500]]})).config;

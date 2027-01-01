@@ -353,10 +353,12 @@ function AdminApp() {
             <p className="text-sm text-[#CBD5E1]">Test APKs only. Live streaming, recording and active voice rooms always take priority. Changes apply on the next configuration sync.</p>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
               {[
-                ['adsEnabled','Enable test ads','Controls all three placements'],
+                ['adsEnabled','Enable test ads','Controls all placements'],
                 ['adsBanner','Home banner','Below the six Home shortcuts'],
                 ['adsOpen','App open','Only on eligible launches while loading'],
-                ['adsExit','TalkRoom exit','After leaving or closing from the room screen']
+                ['adsExit','TalkRoom exit','After leaving or closing a room'],
+                ['adsRecorderBanner','Screen Recorder banner','Below saved recordings while idle'],
+                ['adsRecordingStop','Recording stop full-screen ad','After saving a recording and returning to the app']
               ].map(([key,label,subtitle])=><Toggle key={key} label={label} subtitle={subtitle}
                 checked={draft[key] ?? true} onChange={v=>updateField(key,v)}/>)}
             </div>
@@ -365,7 +367,7 @@ function AdminApp() {
               {[
                 ['adsSplashSeconds','Maximum splash ad wait',4,0,5,' s'],
                 ['adsHours','App open interval',4,0,24,' h'],
-                ['adsEvery','Show after eligible exits',3,1,20,' exits'],
+                ['adsEvery','Show after eligible room exits',3,1,20,' exits'],
                 ['adsDuration','Minimum room duration',3,0,60,' min'],
                 ['adsCooldown','Between full-screen ads',15,0,120,' min'],
                 ['adsDaily','Daily full-screen limit',5,1,30,' ads']
@@ -373,7 +375,7 @@ function AdminApp() {
                 value={draft[key] ?? initial} min={min} max={max} step={1} unit={unit}
                 onChange={v=>updateField(key,v)}/>)}
             </div>
-            <p className="text-xs text-[#94A3B8]">Splash time includes the launch animation. Zero uses ready ads only. Unavailable ads are skipped. Banners do not count toward the daily limit.</p>
+            <p className="text-xs text-[#94A3B8]">Splash time includes the launch animation. Zero uses ready ads only. Unavailable ads are skipped. Recording stop ads share the full-screen cooldown and daily limit. Room duration and exit counts apply only to TalkRoom. Banners do not count toward the daily limit.</p>
           </section>}
           {tab === "funding" && <Funding api={api}/>}
           {tab === "updates" && <Updates api={api} paused={paused}/>}
