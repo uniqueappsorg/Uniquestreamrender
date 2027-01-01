@@ -47,6 +47,8 @@ const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || '';
 const SESSION_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 
 const DEFAULT_CONFIG = {
+  adsEnabled: true, adsBanner: true, adsOpen: true, adsExit: true,
+  adsHours: 4, adsEvery: 3, adsDuration: 3, adsCooldown: 15, adsDaily: 5,
   youtubeStreamListEnabled: process.env.YOUTUBE_STREAM_LIST !== 'false',
   youtubeChatEnabled: true,
   youtubeViewerStatsEnabled: true,
@@ -218,6 +220,15 @@ function sanitizeConfig(raw) {
   };
   const bool = (v, fallback) => (typeof v === 'boolean' ? v : fallback);
   return {
+    adsEnabled: bool(raw?.adsEnabled, runtimeConfig.adsEnabled),
+    adsBanner: bool(raw?.adsBanner, runtimeConfig.adsBanner),
+    adsOpen: bool(raw?.adsOpen, runtimeConfig.adsOpen),
+    adsExit: bool(raw?.adsExit, runtimeConfig.adsExit),
+    adsHours: num(raw?.adsHours, 0, 24, runtimeConfig.adsHours),
+    adsEvery: num(raw?.adsEvery, 1, 20, runtimeConfig.adsEvery),
+    adsDuration: num(raw?.adsDuration, 0, 60, runtimeConfig.adsDuration),
+    adsCooldown: num(raw?.adsCooldown, 0, 120, runtimeConfig.adsCooldown),
+    adsDaily: num(raw?.adsDaily, 1, 30, runtimeConfig.adsDaily),
     youtubeStreamListEnabled: DEFAULT_CONFIG.youtubeStreamListEnabled && bool(raw?.youtubeStreamListEnabled,runtimeConfig.youtubeStreamListEnabled),
     youtubeChatEnabled: bool(raw?.youtubeChatEnabled, runtimeConfig.youtubeChatEnabled),
     youtubeViewerStatsEnabled: bool(raw?.youtubeViewerStatsEnabled, runtimeConfig.youtubeViewerStatsEnabled),

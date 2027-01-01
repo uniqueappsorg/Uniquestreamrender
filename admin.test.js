@@ -123,6 +123,13 @@ test('admin controls, shared budget and open rooms', {timeout: 15000}, async t =
   await call('youtube/usage',token,{...snapshot,seq:3,state:'ended'});
   assert.equal((await call('admin/usage')).active,0);
   assert.equal((await call('config')).config.youtubeSubscriberNamesMinutes,5);
+  const ads = (await call('admin/config', password, {adsEnabled:false,adsBanner:false,adsHours:99,adsEvery:0,adsDuration:0,adsCooldown:0})).config;
+  assert.equal(ads.adsEnabled,false);
+  assert.equal(ads.adsHours,24);
+  assert.equal(ads.adsEvery,1);
+  assert.equal(ads.adsDuration,0);
+  assert.equal(ads.adsCooldown,0);
+  assert.equal((await call('config')).config.adsBanner,false);
   const timing = (await call('admin/config',password,{youtubeSubscriberNamesMinutes:0,youtubeSubscriberOverlapMinutes:45,youtubeReconnectGapMs:3000,youtubeStreamMinimumMs:18000,
     youtubeStreamRetryMinutes:90,youtubeChatBackoffMinutes:9,youtubeQuotaRetryMinutes:2,
     youtubeSubscriberBackoffMinutes:8,youtubeQuietChat:[[3,35],[0,500]]})).config;

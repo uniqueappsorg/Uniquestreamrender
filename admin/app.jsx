@@ -80,7 +80,7 @@ function AdminApp() {
 
   const [pwInput, setPwInput] = useState('');
   const [authed, setAuthed] = useState(false);
-  const [tab, setTab] = useState(()=>['funding','youtube','talk','rooms','updates','resources'].includes(location.hash.slice(1))?location.hash.slice(1):'overview');
+  const [tab, setTab] = useState(()=>['ads','funding','youtube','talk','rooms','updates','resources'].includes(location.hash.slice(1))?location.hash.slice(1):'overview');
   const [state, setState] = useState(null);
   const [draft, setDraft] = useState(null);
   const [dirty, setDirty] = useState(false);
@@ -249,6 +249,7 @@ function AdminApp() {
   const navItems = [
     { id: 'overview', label: 'Overview' },
     { id: 'youtube', label: 'YouTube' },
+    { id: 'ads', label: 'Test ads' },
     { id: 'updates', label: 'Updates' },
     { id: 'funding', label:'Funding' },
     { id: 'resources', label: 'Resources' },
@@ -347,6 +348,32 @@ function AdminApp() {
             </div>
           )}
 
+          {tab === 'ads' && <section className="glass-card rounded-2xl p-4 space-y-4">
+            <h2 className="text-lg font-semibold">Google demo ads</h2>
+            <p className="text-sm text-[#CBD5E1]">Test APKs only. Live streaming, recording and active voice rooms always take priority. Changes apply on the next configuration sync.</p>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {[
+                ['adsEnabled','Enable test ads','Controls all three placements'],
+                ['adsBanner','Home banner','Below the six Home shortcuts'],
+                ['adsOpen','App open','Only on eligible launches while loading'],
+                ['adsExit','TalkRoom exit','After leaving or closing from the room screen']
+              ].map(([key,label,subtitle])=><Toggle key={key} label={label} subtitle={subtitle}
+                checked={draft[key] ?? true} onChange={v=>updateField(key,v)}/>)}
+            </div>
+            <h2 className="text-lg font-semibold">Frequency limits</h2>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {[
+                ['adsHours','App open interval',4,0,24,' h'],
+                ['adsEvery','Show after eligible exits',3,1,20,' exits'],
+                ['adsDuration','Minimum room duration',3,0,60,' min'],
+                ['adsCooldown','Between full-screen ads',15,0,120,' min'],
+                ['adsDaily','Daily full-screen limit',5,1,30,' ads']
+              ].map(([key,label,initial,min,max,unit])=><SliderField key={key} label={label}
+                value={draft[key] ?? initial} min={min} max={max} step={1} unit={unit}
+                onChange={v=>updateField(key,v)}/>)}
+            </div>
+            <p className="text-xs text-[#94A3B8]">Zero disables that delay for testing. Unavailable ads are skipped. Banners do not count toward the daily limit.</p>
+          </section>}
           {tab === "funding" && <Funding api={api}/>}
           {tab === "updates" && <Updates api={api} paused={paused}/>}
           {tab === "resources" && <Resources api={api} paused={paused}/>}
@@ -630,7 +657,7 @@ function AdminApp() {
 
       {/* Mobile Bottom Navigation Bar */}
       <nav className="lg:hidden fixed bottom-0 inset-x-0 z-40 bg-[#0B1220]/95 backdrop-blur-xl border-t border-slate-400/15 px-2 py-1.5">
-        <div className="grid grid-cols-4 sm:grid-cols-7 gap-1">
+        <div className="grid grid-cols-4 sm:grid-cols-8 gap-1">
           {navItems.map((item) => (
             <button
               key={item.id}
