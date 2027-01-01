@@ -48,7 +48,7 @@ const SESSION_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 
 const DEFAULT_CONFIG = {
   adsEnabled: true, adsBanner: true, adsOpen: true, adsExit: true,
-  adsHours: 4, adsEvery: 3, adsDuration: 3, adsCooldown: 15, adsDaily: 5,
+  adsSplashSeconds: 4, adsHours: 4, adsEvery: 3, adsDuration: 3, adsCooldown: 15, adsDaily: 5,
   youtubeStreamListEnabled: process.env.YOUTUBE_STREAM_LIST !== 'false',
   youtubeChatEnabled: true,
   youtubeViewerStatsEnabled: true,
@@ -224,6 +224,7 @@ function sanitizeConfig(raw) {
     adsBanner: bool(raw?.adsBanner, runtimeConfig.adsBanner),
     adsOpen: bool(raw?.adsOpen, runtimeConfig.adsOpen),
     adsExit: bool(raw?.adsExit, runtimeConfig.adsExit),
+    adsSplashSeconds: num(raw?.adsSplashSeconds, 0, 5, runtimeConfig.adsSplashSeconds),
     adsHours: num(raw?.adsHours, 0, 24, runtimeConfig.adsHours),
     adsEvery: num(raw?.adsEvery, 1, 20, runtimeConfig.adsEvery),
     adsDuration: num(raw?.adsDuration, 0, 60, runtimeConfig.adsDuration),

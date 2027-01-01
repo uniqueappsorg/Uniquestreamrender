@@ -363,6 +363,7 @@ function AdminApp() {
             <h2 className="text-lg font-semibold">Frequency limits</h2>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
               {[
+                ['adsSplashSeconds','Maximum splash ad wait',4,0,5,' s'],
                 ['adsHours','App open interval',4,0,24,' h'],
                 ['adsEvery','Show after eligible exits',3,1,20,' exits'],
                 ['adsDuration','Minimum room duration',3,0,60,' min'],
@@ -372,7 +373,7 @@ function AdminApp() {
                 value={draft[key] ?? initial} min={min} max={max} step={1} unit={unit}
                 onChange={v=>updateField(key,v)}/>)}
             </div>
-            <p className="text-xs text-[#94A3B8]">Zero disables that delay for testing. Unavailable ads are skipped. Banners do not count toward the daily limit.</p>
+            <p className="text-xs text-[#94A3B8]">Splash time includes the launch animation. Zero uses ready ads only. Unavailable ads are skipped. Banners do not count toward the daily limit.</p>
           </section>}
           {tab === "funding" && <Funding api={api}/>}
           {tab === "updates" && <Updates api={api} paused={paused}/>}
